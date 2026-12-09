@@ -6,3 +6,4 @@ recipes/arirov/build.sh text eol=lf
 tests/arirov/*.sh text eol=lf
 tests/arirov/*.py text eol=lf
 ci/arirov/*.sh text eol=lf
+share/arirov/python/**/*.py text eol=lf

@@ -13,12 +13,14 @@ recipe:
     arirov, VolumeRover as an Ariadne application: open volumes, surfaces and contours, browse them
     as datasets, and run VolumeRover's tools on them (the filters, material classes, GenSeg, Tight
     Cocone, pockets and tunnels, secondary structures, the skeleton, the contour tiler and LBIE),
-    each a window from libcvc's component library. Documents only, run in the stock arigl (ariglx
-    adds the Python console). `arirov` starts it.
+    each a window from libcvc's component library. Documents only, run in ariglx (arigl with an
+    embedded Python), so Python extensions and Python programs work in its context. `arirov`
+    starts it; `arirov --no-python` runs it in the stock arigl.
 
-# Documents and two launcher scripts, nothing compiled: share/arirov/main.ari and its icons, and
-# bin/arirov (bin/arirov.cmd on Windows), which runs the stock arigl in the same prefix. The tool
-# windows are libcvc's components, which arigl's libcvc installs (cvc://components/...).
+# Documents, a small Python package and two launcher scripts, nothing compiled:
+# share/arirov/main.ari and its icons, share/arirov/python/arirov (the extensions' and programs'
+# package), and bin/arirov (bin/arirov.cmd on Windows), which runs ariglx in the same prefix. The
+# tool windows are libcvc's components, which ariglx's libcvc installs (cvc://components/...).
 source:
   # This repository: recipes/arirov/../.. is its root.
   type: vendored
@@ -30,8 +32,8 @@ depends:
   build: []
   runtime:
     # data-new, data-close, the mesh encoder and python: optional: (transfix/libcvc#1755), the
-    # main document's meta.min_libcvc.
-    - name: arigl
+    # main document's meta.min_libcvc. ariglx brings python312, numpy and pycvc into the prefix.
+    - name: ariglx
       version: ">=4.0.16"
   host_tools: []
 
@@ -47,4 +49,5 @@ package:
     - bin/arirov.cmd
     - share/arirov/main.ari
     - share/arirov/icons/
+    - share/arirov/python/
     - share/doc/arirov/

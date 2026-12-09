@@ -1,13 +1,19 @@
 # main.ari — arirov: VolumeRover as an Ariadne application (libcvc's
 # docs/roadmap/VOLROVER-TEXMOL-APPS-ROADMAP.md §5, AR1). It is a document and nothing else: every
 # node type, job and verb it uses is libcvc's, and every tool window is a component of libcvc's
-# library, include:d from its collections (cvc://components/volume/, mesh/, dev/, params/), so
-# the same document runs in the stock arigl, ariglx (with its Python console) and an arigl-web
-# page. It lives here, beside the legacy VolumeRover it replaces, until it reaches parity.
+# library, include:d from its collections (cvc://components/volume/, mesh/, dev/, params/). It
+# runs in ariglx, arigl with an embedded Python: Python extensions and Python programs work in its
+# context (the python: block below, python/arirov/__init__.py), in ariglx-web in a browser, and,
+# without its Python, in the stock arigl. It lives here, beside the legacy VolumeRover it replaces,
+# until it reaches parity.
 #
-#   bin/arirov                     (arigl run share/arirov/main.ari, from an install or a checkout)
-#   bin/arirov --python            (ariglx: the Python console too)
-#   arigl run share/arirov/main.ari
+#   bin/arirov [-- FILE-or-URI...]   (ariglx run share/arirov/main.ari, from an install or checkout)
+#   bin/arirov --no-python           (the stock arigl: no console, no extensions)
+#   bin/arirov --app prog.py         (a Python program in arirov's context)
+#   ariglx run share/arirov/main.ari [FILE-or-URI...]
+#
+# Its arguments are datasets to open at start, each a file (relative paths are this directory's;
+# bin/arirov makes them absolute) or a URI (https:// with the host's --net-allow, cvcpkg://).
 #
 # The data. The app's datasets are on the state tree under its prefix, data.d0, data.d1, ...: a
 # slot each, never reused. File > Open reads the file the user picks into a new slot (file_dialog,
@@ -60,16 +66,23 @@ requires:
   - state-info                     # the state inspector (View > Dev tools)
   - state-set-typed
 
-# The Python console (View > Dev tools > Python console) where a scripting host runs it (ariglx,
-# arix, ariglx-web); elsewhere the block is skipped and the console's menu item is hidden. Nothing
-# else needs Python (the roadmap's §1, rule 5).
+# Python, where a scripting host runs the block (ariglx, arix, ariglx-web): the console (View > Dev
+# tools > Python console) and the extensions. python/arirov/__init__.py is the package extensions
+# and programs import; load_extensions() imports each one $ARIROV_EXTENSIONS names or an installed
+# package registers (entry points, group arirov.extensions) and calls its setup(host). A stock host
+# skips the block and hides the console's menu item: no tool needs Python (the roadmap's §1, rule
+# 5), so the same document runs in arigl and arigl-web.
 python:
   optional: true
   console: true
+  path: [python]
   source: |
     # arirov's console: each cell runs in this namespace. The app's state is the document's, so
-    # pycvc reads its datasets as any host does (pycvc.data_wait, data_geometry, ...).
+    # pycvc reads its datasets as any host does (pycvc.data_wait, data_geometry, ...), and
+    # arirov.datasets(), arirov.open_dataset(uri) and arirov.host() are at hand.
     import math
+    import arirov
+    arirov.load_extensions()
 
 import:
   - cvc://components/volume/volume_grid.ari
@@ -161,6 +174,10 @@ init: |
   ; The tools' output datasets: each component's step puts its results in its own, and
   ; arirov-take-results takes each new one into a dataset of its own.
   (for out (arirov-outs) (arirov-fresh-out out))
+  ; The datasets named on the command line (argv), each into a slot of its own; a page names them
+  ; in its config's args.
+  (if (state-exists "argv")
+      (for uri (state-data-get "argv") (if (!= uri "") (arirov-load uri))))
 
 on_tick: |
   (volume-filters-step "volume_filters" "vf_out")

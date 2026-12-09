@@ -1,0 +1,74 @@
+name: arirov-pages
+
+# arirov in the browser, on this repository's GitHub Pages (https://transfix.github.io/volrover/,
+# which redirects to arirov/): ariglx-web from cvcpkg.org running share/arirov/main.ari, with the
+# datasets libcvc's demos use opened at start (ci/arirov/pages.sh says what goes in the site).
+#
+# A pull request builds and checks the site; a push to master, the daily run and workflow_dispatch
+# deploy it too. The daily run picks up a new ariglx-web after a libcvc release. While the newest
+# ariglx-web's libcvc is older than main.ari's meta.min_libcvc, pages.sh warns and the deploy job
+# is skipped, leaving whatever is deployed in place.
+#
+# Pages must be set to deploy from GitHub Actions (the repository's Settings > Pages > Source).
+
+on:
+  pull_request:
+    paths:
+      - 'share/arirov/**'
+      - 'ci/arirov/**'
+      - '.github/workflows/arirov-pages.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'share/arirov/**'
+      - 'ci/arirov/**'
+      - '.github/workflows/arirov-pages.yml'
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: arirov-pages-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      deploy: ${{ steps.site.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: cvcpkg
+        run: |
+          python -m pip install --quiet 'cvcpkg @ git+https://github.com/cy-pca/cvcpkg@master'
+          echo "cvcpkg: $(command -v cvcpkg) $(cvcpkg --version)"
+      - name: The site (ci/arirov/pages.sh)
+        id: site
+        run: bash ci/arirov/pages.sh ~/arirov-pages "$RUNNER_TEMP/site"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && needs.build.outputs.deploy == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}arirov/
+    concurrency:
+      group: arirov-pages-deploy
+      cancel-in-progress: false
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
