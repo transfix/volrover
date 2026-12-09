@@ -32,7 +32,7 @@ depends:
     # data-new, data-close, the mesh encoder and python: optional: (transfix/libcvc#1755), the
     # main document's meta.min_libcvc.
     - name: arigl
-      version: ">=4.0.15"
+      version: ">=4.0.16"
   host_tools: []
 
 build:

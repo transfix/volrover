@@ -43,7 +43,7 @@ meta:
   description: "VolumeRover as an Ariadne application: open volumes, surfaces and contours, and run VolumeRover's tools on them"
   author: cvc
   # data-new, data-close, the mesh encoder and python: optional: (transfix/libcvc#1755).
-  min_libcvc: 4.0.15
+  min_libcvc: 4.0.16
   # Its icon, as the shell's Apps menu and Launcher show it (libcvc's
   # docs/roadmap/ARIADNE_SHELL.md 4.9).
   icons:

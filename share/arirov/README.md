@@ -10,13 +10,13 @@ It lives here, beside the legacy VolumeRover2 and volrover3 it replaces, until i
 (libcvc's [apps roadmap](https://github.com/transfix/libcvc/blob/master/docs/roadmap/VOLROVER-TEXMOL-APPS-ROADMAP.md),
 §5 and §9 item 2). It is built the way [nicotina](https://github.com/cy-pca/nicotina) is.
 
-> **Status: AR1 part 1.** It needs libcvc 4.0.15 or newer (`meta.min_libcvc`): `data-new`,
+> **Status: AR1 part 1.** It needs libcvc 4.0.16 or newer (`meta.min_libcvc`): `data-new`,
 > `data-close`, the mesh encoder and optional `python:` blocks came in transfix/libcvc#1755.
 
 ## Running it
 
 ```bash
-cvcpkg install arigl                 # libcvc 4.0.15 or newer
+cvcpkg install arigl                 # libcvc 4.0.16 or newer
 bin/arirov                           # a window: arigl run share/arirov/main.ari
 bin/arirov --python                  # ariglx: the Python console too (cvcpkg install ariglx)
 bin/arirov --terminal                # drawn in the terminal
@@ -63,7 +63,8 @@ cvcpkg.org with `ci/arirov/install-hosts.sh`):
 
 While the newest arigl on cvcpkg.org has a libcvc older than `meta.min_libcvc`, the workflow runs
 only the launcher and recipe tests and marks the other three skipped, with a warning in the job's
-summary. `workflow_dispatch` runs it again after a libcvc release.
+summary. After a libcvc release, re-run the job (or the workflow, `workflow_dispatch`) and it
+installs the new arigl.
 
 ## Not here yet (AR1 part 2)
 

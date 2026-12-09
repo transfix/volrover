@@ -14,7 +14,7 @@
 # The documents are in <prefix>/share/arirov, where <prefix> is this script's directory's parent,
 # so the same script works from an install and from a checkout. arigl and ariglx are taken from
 # <prefix>/bin, else from PATH; ARIROV_ARIGL names another (a libcvc build). arirov needs libcvc
-# 4.0.15 or newer (its main.ari's meta.min_libcvc).
+# 4.0.16 or newer (its main.ari's meta.min_libcvc).
 set -eu
 
 me=arirov

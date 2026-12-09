@@ -36,7 +36,7 @@ cvcpkg install arigl --prefix "$deps" --config release --link shared --no-fallba
 lock=$deps/share/libcvc-deps/lockfile.yaml
 sed -n '/^- name: \(arigl\|libcvc\)$/{p;n;p;}' "$lock"
 
-# The libcvc it brought, as 4.0.15 (the lockfile's "version: 4.0.15+cvc.1"), against the one
+# The libcvc it brought, as 4.0.16 (the lockfile's "version: 4.0.16+cvc.1"), against the one
 # arirov needs (meta.min_libcvc).
 have=$(sed -n '/^- name: libcvc$/{n;s/^[[:space:]]*version:[[:space:]]*//p;}' "$lock" | tr -d "\"'")
 have=${have%%+*}
