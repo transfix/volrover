@@ -7,3 +7,5 @@ tests/arirov/*.sh text eol=lf
 tests/arirov/*.py text eol=lf
 ci/arirov/*.sh text eol=lf
 share/arirov/python/**/*.py text eol=lf
+tests/arirov/data/*.rawiv binary
+tests/arirov/data/*.off text eol=lf

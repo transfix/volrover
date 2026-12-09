@@ -15,7 +15,8 @@
 #  3. check: share/arirov/main.ari loads with no warning (its imports resolve against the host's
 #     component library, every unit it includes is there, every function its programs call
 #     exists in this host).
-#  4. snapshot --terminal: the main window as text, its menu bar and its data browser.
+#  4. snapshot --terminal: the main window as text, its menu bar and its data browser, empty and
+#     with two datasets named on the command line (tests/arirov/data).
 #  5. Python in the host (a scripting host only): an extension ($ARIROV_EXTENSIONS) loads and runs
 #     in arirov's context, and a program does (bin/arirov --app's command line).
 #  6. snapshot --png: the main window against tests/arirov/golden/arirov.png (png_compare.py,
@@ -186,7 +187,24 @@ check "$host snapshot --terminal: the menu bar" "$out/terminal.txt" \
   File View Tools Segmentation Meshing Help "exit 0"
 check "$host snapshot --terminal: the data browser, empty" "$out/terminal.txt" \
   Data Open... Outputs
-check_not "$host snapshot --terminal: with no warning" "$out/terminal.txt" "warning"
+# A viewport (volume_grid's views) is an ImGui widget: a terminal draws a placeholder and says so.
+grep -v "widget type 'viewport' has no registered handler" "$out/terminal.txt" \
+  >"$out/terminal-other.txt"
+check_not "$host snapshot --terminal: no warning but the viewport placeholders" \
+  "$out/terminal-other.txt" "warning"
+
+# The datasets on the command line open at start, each in a slot of its own, and the volume is
+# made current.
+fixtures=$here/data
+"$ARIGL" snapshot --terminal --frames 120 --width 140 --height 45 "$main" \
+  "$fixtures/tiny.rawiv" "$fixtures/tet.off" >"$out/terminal-datasets.txt" 2>&1
+echo "exit $?" >>"$out/terminal-datasets.txt"
+check "$host snapshot --terminal: datasets named on the command line open" \
+  "$out/terminal-datasets.txt" "tiny" "tet" "volume" "geometry" "Current volume: < tiny >" "exit 0"
+grep -v "widget type 'viewport' has no registered handler" "$out/terminal-datasets.txt" \
+  >"$out/terminal-datasets-other.txt"
+check_not "$host snapshot --terminal, with datasets: no warning but the viewport placeholders" \
+  "$out/terminal-datasets-other.txt" "warning"
 
 # --- 5. Python in the host ----------------------------------------------------------------------
 # A scripting host runs `HOST python -c ...` as a plain python3; a stock one has no python command.

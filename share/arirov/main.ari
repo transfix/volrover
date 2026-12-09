@@ -623,7 +623,7 @@ windows:
   - message_box: (state-get "app.ui.alert_text")
     kind: error
     show: app.ui.alert
-  - message_box: (str-concat "Rename " (state-get "app.ui.subject") " to:")
+  - message_box: (string.join (list "Rename " (state-get "app.ui.subject") " to:") "")
     title: Rename
     kind: question
     buttons: [Rename, Cancel]
@@ -633,7 +633,7 @@ windows:
     on: |
       (if (= (state-get "app.ui.answer") "Rename")
           (arirov-rename (state-get "app.selected") (state-get "app.ui.new_name")) #f)
-  - message_box: (str-concat "Save " (state-get "app.ui.subject") " as (a name alone is saved beside the app; a browser downloads it):")
+  - message_box: (string.join (list "Save " (state-get "app.ui.subject") " as (a name alone is saved beside the app; a browser downloads it):") "")
     title: Save
     kind: question
     buttons: [Save, Cancel]
@@ -673,9 +673,9 @@ windows:
           - text: ""
             bind: app.sets.{i}.kind
           - text: ""
-            bind: (or (state-get (str-concat "data." (state-get "app.sets.{i}.slot") ".status")) "")
+            bind: (or (state-get (string.join (list "data." (state-get "app.sets.{i}.slot") ".status") "")) "")
           - text: ""
-            bind: (if (= (state-get (str-concat "app.current." (state-get "app.sets.{i}.kind"))) (state-get "app.sets.{i}.slot")) "current" "")
+            bind: (if (= (state-get (string.join (list "app.current." (state-get "app.sets.{i}.kind")) "")) (state-get "app.sets.{i}.slot")) "current" "")
         context_menu:
           - menu_item: Make current
             on: (arirov-make-current (get-attr event "key"))
@@ -839,14 +839,14 @@ windows:
           - text: ""
             bind: app.jobs.{i}.name
           - progress: ""
-            bind: (or (state-get (str-concat (state-get "app.jobs.{i}.keys") ".progress")) 0)
+            bind: (or (state-get (string.join (list (state-get "app.jobs.{i}.keys") ".progress") "")) 0)
             hi: 100
-            overlay: (or (state-get (str-concat (state-get "app.jobs.{i}.keys") ".phase")) "")
+            overlay: (or (state-get (string.join (list (state-get "app.jobs.{i}.keys") ".phase") "")) "")
           - text: ""
-            bind: (or (state-get (str-concat (state-get "app.jobs.{i}.keys") ".status")) "")
+            bind: (or (state-get (string.join (list (state-get "app.jobs.{i}.keys") ".status") "")) "")
           - button: Stop
             on: (arirov-stop {i})
-            enabled_when: (= (state-get (str-concat (state-get "app.jobs.{i}.keys") ".stoppable")) "1")
+            enabled_when: (= (state-get (string.join (list (state-get "app.jobs.{i}.keys") ".stoppable") "")) "1")
   - include: processes
     args: { id: processes, title: Processes, rows: processes }
     pos: [440, 520]
