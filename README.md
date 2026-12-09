@@ -21,6 +21,14 @@ VolumeRover (a.k.a. VolRover) is interactive multi-purpose 3D image processing a
 
 VolumeRover provides a unified interface to a number of CVC software packages including segmentation, contrast enhancement, secondary structure detection, and reconstruction.
 
+## arirov
+
+[arirov](share/arirov/README.md) is VolumeRover rebuilt as an Ariadne application: documents
+only (`share/arirov/main.ari`) over libcvc's component library, run in the stock `arigl` with
+`bin/arirov`. It lives here beside the legacy application, which stays until arirov reaches
+parity. It has a recipe (`recipes/arirov`) and tests (`tests/arirov`, `.github/workflows/arirov.yml`)
+of its own, and needs none of the build below.
+
 ## Building
 
 ### Requirements

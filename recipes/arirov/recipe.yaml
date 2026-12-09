@@ -1,0 +1,50 @@
+schema_version: 1
+recipe:
+  name: arirov
+  upstream_version: "0.1.0"
+  cvc_revision: 1
+  maintainer: "cvcpkg group"
+  maintainer_email: "info@cvcpkg.org"
+  maintainer_url: "https://cvcpkg.org"
+  homepage: https://github.com/transfix/volrover
+  license: LGPL-2.1-only
+  tags: [scientific, volumetric, visualization, application, ariadne]
+  description: >-
+    arirov, VolumeRover as an Ariadne application: open volumes, surfaces and contours, browse them
+    as datasets, and run VolumeRover's tools on them (the filters, material classes, GenSeg, Tight
+    Cocone, pockets and tunnels, secondary structures, the skeleton, the contour tiler and LBIE),
+    each a window from libcvc's component library. Documents only, run in the stock arigl (ariglx
+    adds the Python console). `arirov` starts it.
+
+# Documents and two launcher scripts, nothing compiled: share/arirov/main.ari and its icons, and
+# bin/arirov (bin/arirov.cmd on Windows), which runs the stock arigl in the same prefix. The tool
+# windows are libcvc's components, which arigl's libcvc installs (cvc://components/...).
+source:
+  # This repository: recipes/arirov/../.. is its root.
+  type: vendored
+  path: ../..
+
+patches: []
+
+depends:
+  build: []
+  runtime:
+    # data-new, data-close, the mesh encoder and python: optional: (transfix/libcvc#1755), the
+    # main document's meta.min_libcvc.
+    - name: arigl
+      version: ">=4.0.15"
+  host_tools: []
+
+build:
+  build_type_independent: true
+  matrix:
+    - platform: any
+      script: build.sh
+
+package:
+  files:
+    - bin/arirov
+    - bin/arirov.cmd
+    - share/arirov/main.ari
+    - share/arirov/icons/
+    - share/doc/arirov/

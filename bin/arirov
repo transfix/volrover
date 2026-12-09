@@ -1,0 +1,113 @@
+#!/bin/sh
+# arirov: run arirov, VolumeRover as an Ariadne application, in a stock Ariadne host.
+#
+#   arirov [--python] [--terminal] [--dry-run] [host flags...] [-- doc args...]
+#
+# It runs `arigl run` on share/arirov/main.ari: ImGui over the VTK scene, in a window. --python
+# runs it in ariglx instead, arigl with an embedded Python, which adds the Python console
+# (View > Dev tools); nothing else needs it. --terminal draws it in the terminal, the scene behind
+# the widgets (`arigl run --terminal`).
+#
+# Other options go to the host before the document (--fps 30, --width 1280, ...). Arguments after
+# -- go to the document.
+#
+# The documents are in <prefix>/share/arirov, where <prefix> is this script's directory's parent,
+# so the same script works from an install and from a checkout. arigl and ariglx are taken from
+# <prefix>/bin, else from PATH; ARIROV_ARIGL names another (a libcvc build). arirov needs libcvc
+# 4.0.15 or newer (its main.ari's meta.min_libcvc).
+set -eu
+
+me=arirov
+
+usage() {
+  cat <<EOF
+usage: $me [--python] [--terminal] [--dry-run] [host flags...] [-- doc args...]
+
+  --python     run in ariglx (arigl with Python): the Python console too
+  --terminal   draw in the terminal (arigl run --terminal)
+  --dry-run    print the host command instead of running it
+  -h, --help   this help
+
+Other options go to the host (arigl or ariglx) before the document. Arguments
+after -- go to the document.
+EOF
+}
+
+die() {
+  printf '%s: %s\n' "$me" "$*" >&2
+  exit 2
+}
+
+# This script's real directory, through any symlinks (a cvcpkg shim, ~/bin/arirov).
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+bindir=$(cd "$(dirname "$self")" && pwd -P)
+prefix=$(dirname "$bindir")
+share=$prefix/share/arirov
+[ -f "$share/main.ari" ] || die "arirov's documents are not in $share"
+
+python=
+terminal=
+dry_run=
+host_args=
+doc_args=
+
+# Append a word to a list kept as a quoted string, for `eval set --` later.
+quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+host_args_add() { host_args="$host_args $(quote "$1")"; }
+doc_args_add() { doc_args="$doc_args $(quote "$1")"; }
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --python) python=1; shift ;;
+    --terminal) terminal=1; shift ;;
+    --dry-run) dry_run=1; shift ;;
+    -h | --help) usage; exit 0 ;;
+    --) shift; for a in "$@"; do doc_args_add "$a"; done; break ;;
+    *) host_args_add "$1"; shift ;;
+  esac
+done
+
+# A host: $ARIROV_ARIGL, else <prefix>/bin, else PATH.
+find_host() { # name
+  if [ -x "$prefix/bin/$1" ]; then
+    printf '%s\n' "$prefix/bin/$1"
+  else
+    command -v "$1" 2>/dev/null || true
+  fi
+}
+
+if [ -n "${ARIROV_ARIGL:-}" ]; then
+  [ -x "$ARIROV_ARIGL" ] || die "ARIROV_ARIGL names $ARIROV_ARIGL, which is not a program"
+  host=$ARIROV_ARIGL
+elif [ -n "$python" ]; then
+  host=$(find_host ariglx)
+  [ -n "$host" ] ||
+    die "ariglx is not installed: looked in $prefix/bin and on PATH (cvcpkg install ariglx)"
+else
+  host=$(find_host arigl)
+  [ -n "$host" ] ||
+    die "arigl is not installed: looked in $prefix/bin and on PATH (cvcpkg install arigl)"
+fi
+
+set -- run
+[ -n "$terminal" ] && set -- "$@" --terminal
+eval "set -- \"\$@\" $host_args"
+set -- "$@" "$share/main.ari"
+eval "set -- \"\$@\" $doc_args"
+
+if [ -n "$dry_run" ]; then
+  printf '%s' "$host"
+  for a in "$@"; do printf ' %s' "$(quote "$a")"; done
+  printf '\n'
+  exit 0
+fi
+exec "$host" "$@"
