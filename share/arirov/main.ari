@@ -36,7 +36,7 @@
 # Not here yet (AR1 part 2, the roadmap's §5.3): mesh_lab and fe_lab read a file of their own
 # (their window's File field), not a dataset, and start from a built-in placeholder, so the
 # skeleton and LBIE do not take the current geometry or volume, and their results are not
-# datasets yet. DT1 adds the state inspector and the exec console to View > Dev tools.
+# datasets yet.
 
 meta:
   name: arirov
@@ -57,6 +57,8 @@ requires:
   - table                          # the data browser and the Jobs window
   - tree                           # the selected dataset's outputs
   - ui.menubar
+  - state-info                     # the state inspector (View > Dev tools)
+  - state-set-typed
 
 # The Python console (View > Dev tools > Python console) where a scripting host runs it (ariglx,
 # arix, ariglx-web); elsewhere the block is skipped and the console's menu item is hidden. Nothing
@@ -82,6 +84,8 @@ import:
   - cvc://components/mesh/secondary_structures.ari
   - cvc://components/dev/processes.ari
   - cvc://components/dev/py_console.ari
+  - cvc://components/dev/state_inspector.ari
+  - cvc://components/dev/exec_console.ari
   - cvc://components/viewer_settings.ari
   - cvc://components/camera_controls.ari
   - cvc://components/params/seeded_segmentation_panel.ari
@@ -149,6 +153,8 @@ state:
     jobs: { open: 0 }
     processes: { open: 0 }
     py_console: { open: 0 }
+    state_inspector: { open: 0 }
+    exec_console: { open: 0 }
     about: { open: 0 }
 
 init: |
@@ -163,6 +169,8 @@ on_tick: |
   (pocket-tunnel-step "pocket_tunnel" "pt_out")
   (secondary-structures-step "secondary_structures" "ss_out")
   (processes-step "processes")
+  (state-inspector-step "state_inspector")
+  (exec-console-step "exec_console")
   (arirov-tick)
 
 functions: |
@@ -537,8 +545,11 @@ menubar:
           - menu_item: Python console
             bind: tree.py_console.open
             visible_when: (has? "python-console")
-          # DT1 (the roadmap's §7.3): the state inspector and the exec console from
-          # cvc://components/dev/ go here, as menu items bound to their windows' open keys.
+          # libcvc's DT1 (the apps roadmap's §7.3): volrover3's state tree and Exec Console.
+          - menu_item: State inspector
+            bind: tree.state_inspector.open
+          - menu_item: Exec console
+            bind: tree.exec_console.open
   - menu: Tools
     items:
       - menu_item: Filters
@@ -828,6 +839,14 @@ windows:
     pos: [440, 520]
     size: [520, 360]
     closable: true
+  - include: state_inspector
+    args: { id: state_inspector, title: State }
+    pos: [440, 40]
+    size: [460, 600]
+  - include: exec_console
+    args: { id: exec_console, title: Exec }
+    pos: [520, 80]
+    size: [640, 560]
 
   # ---- help -------------------------------------------------------------------------------------------
   - window: About arirov

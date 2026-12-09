@@ -44,7 +44,8 @@ documents and the launcher beside the stock host. On Windows the launcher is `bi
 - **Tools.** Each window is `include:`d from libcvc's collections: `volume/` (the volume grid,
   the filters, the material classes, the transfer function), `mesh/` (Tight Cocone, pockets and
   tunnels, secondary structures, the skeleton and mesh tools, the contour tiler, LBIE), `params/`
-  (the GenSeg, tiler and skeleton panels) and `dev/` (processes, the Python console). Each data
+  (the GenSeg, tiler and skeleton panels) and `dev/` (processes, the state inspector, the exec
+  console, the Python console). Each data
   tool runs as a job beside the frame; its result becomes a new dataset (`data-new`, then
   `data-put`), named for the tool and its input, and a filtered volume is made current in place
   of its input. A Jobs window lists every tool's progress, with Stop.
@@ -70,4 +71,3 @@ cvcpkg.org with `ci/arirov/install-hosts.sh`):
   own (their window's File field) and start from a built-in placeholder, so they do not take the
   current geometry or volume, and their results are not datasets yet.
 - Save asks for a name, not a place; File > Save / Load Property Map; Help > About's version line.
-- libcvc's DT1 adds the state inspector and the exec console to View > Dev tools.
