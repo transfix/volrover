@@ -9,9 +9,11 @@
 #   ROOT/deps   a cvcpkg prefix with arigl and its runtime closure (libcvc and its component
 #               library, cvcGL, vtk, ImGui, SDL3), and Xvfb and Mesa beside vtk's libglvnd
 #
-# It fails, saying so, when the newest arigl's libcvc is older than share/arirov/main.ari's
-# meta.min_libcvc. Then starts Xvfb on :99 and writes the display settings to $GITHUB_ENV, or
-# prints them as exports when there is none.
+# When the newest arigl's libcvc is older than share/arirov/main.ari's meta.min_libcvc, that host
+# can't load arirov. Then it says so (a warning and the job summary), sets ARIROV_SKIP_HOST_TESTS
+# to the reason, so tests/arirov/run.sh runs only the tests that need no host (the launcher, the
+# recipe) and marks the others skipped, and stops there. Otherwise it starts Xvfb on :99. Settings
+# go to $GITHUB_ENV, or are printed as exports when there is none.
 set -euo pipefail
 
 [[ $# -eq 1 ]] || { echo "usage: $0 ROOT" >&2; exit 2; }
@@ -20,6 +22,15 @@ root=$(cd "$1" && pwd)
 deps=$root/deps
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 repo=$(cd "$here/../.." && pwd -P)
+
+# setenv NAME=VALUE...: for the job's later steps ($GITHUB_ENV), else printed as exports.
+setenv() {
+  if [[ -n "${GITHUB_ENV:-}" ]]; then
+    printf '%s\n' "$@" >>"$GITHUB_ENV"
+  else
+    printf 'export %q\n' "$@"
+  fi
+}
 
 cvcpkg install arigl --prefix "$deps" --config release --link shared --no-fallback-to-source
 lock=$deps/share/libcvc-deps/lockfile.yaml
@@ -33,9 +44,15 @@ want=$(sed -n 's/^[[:space:]]*min_libcvc:[[:space:]]*\([0-9.]*\).*/\1/p' "$repo/
 [ -n "$have" ] && [ -n "$want" ] ||
   { echo "::error::could not read libcvc's version ('$have') or arirov's min_libcvc ('$want')" >&2; exit 1; }
 if [ "$(printf '%s\n%s\n' "$want" "$have" | sort -V | head -1)" != "$want" ]; then
-  echo "::error::arirov needs libcvc $want or newer (share/arirov/main.ari, meta.min_libcvc);" \
-    "the newest arigl on cvcpkg.org has libcvc $have. Its tests run once libcvc $want is released." >&2
-  exit 1
+  msg="arirov needs libcvc $want or newer (share/arirov/main.ari, meta.min_libcvc); the newest"
+  msg="$msg arigl on cvcpkg.org has libcvc $have. The host tests (arigl check, the snapshots) are"
+  msg="$msg skipped until libcvc $want is released; the launcher and recipe tests still run."
+  echo "::warning::$msg"
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    printf '### arirov: host tests skipped\n\n%s\n' "$msg" >>"$GITHUB_STEP_SUMMARY"
+  fi
+  setenv "ARIROV_SKIP_HOST_TESTS=libcvc $have, arirov needs $want"
+  exit 0
 fi
 echo "libcvc $have (arirov needs $want or newer)"
 
@@ -49,9 +66,4 @@ for _ in $(seq 1 50); do
 done
 [ -e /tmp/.X11-unix/X99 ] || { echo "::error::Xvfb did not come up on :99" >&2; cat "$log" >&2; exit 1; }
 
-env_lines=("DISPLAY=:99" "LIBGL_ALWAYS_SOFTWARE=1" "GALLIUM_DRIVER=llvmpipe")
-if [[ -n "${GITHUB_ENV:-}" ]]; then
-  printf '%s\n' "${env_lines[@]}" >>"$GITHUB_ENV"
-else
-  printf 'export %q\n' "${env_lines[@]}"
-fi
+setenv "DISPLAY=:99" "LIBGL_ALWAYS_SOFTWARE=1" "GALLIUM_DRIVER=llvmpipe"

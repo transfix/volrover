@@ -6,8 +6,10 @@ name: arirov
 #
 # They run the stock arigl from cvcpkg.org (ci/arirov/install-hosts.sh), as a person installs it,
 # never a libcvc build: arirov is documents over libcvc's component library, and a libcvc feature
-# it needs ships in a libcvc release first. The install step fails, saying so, while the newest
-# arigl's libcvc is older than share/arirov/main.ari's meta.min_libcvc.
+# it needs ships in a libcvc release first. While the newest arigl's libcvc is older than
+# share/arirov/main.ari's meta.min_libcvc, that host can't load arirov: the install step warns, and
+# run.sh runs only the launcher and recipe tests and marks the host tests skipped. Run the workflow
+# again (workflow_dispatch) after the release.
 #
 # The legacy VolumeRover's build is ci.yml's; this workflow is arirov's alone.
 

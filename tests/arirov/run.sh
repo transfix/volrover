@@ -3,6 +3,9 @@
 #
 #   tests/arirov/run.sh                      # arigl from PATH
 #   ARIGL=/path/to/arigl tests/arirov/run.sh
+#   ARIROV_SKIP_HOST_TESTS=REASON tests/arirov/run.sh   # only 1; 2-4 are skipped, saying REASON
+#                                            # (ci/arirov/install-hosts.sh sets it when the newest
+#                                            # arigl's libcvc is older than meta.min_libcvc)
 #
 #  1. The launcher: bin/arirov --dry-run, from the checkout and from a prefix the recipe's
 #     build.sh installed into (recipes/arirov), with each of its options.
@@ -25,12 +28,13 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 root=$(cd "$here/../.." && pwd -P)
 main=$root/share/arirov/main.ari
 
+skip_host=${ARIROV_SKIP_HOST_TESTS:-}
 ARIGL=${ARIGL:-$(command -v arigl || true)}
-if [ -z "$ARIGL" ] || [ ! -x "$ARIGL" ]; then
+if [ -z "$skip_host" ] && { [ -z "$ARIGL" ] || [ ! -x "$ARIGL" ]; }; then
   echo "tests: no arigl (put it on PATH, or set ARIGL=/path/to/arigl)" >&2
   exit 2
 fi
-case $ARIGL in /*) ;; *) ARIGL=$PWD/$ARIGL ;; esac
+case $ARIGL in /* | '') ;; *) ARIGL=$PWD/$ARIGL ;; esac
 PYTHON=${PYTHON:-$(command -v python3 || command -v python || true)}
 
 out=${ARIROV_TEST_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/arirov-test.XXXXXX")}
@@ -121,6 +125,21 @@ else
   fail "recipe: build.sh failed" "$out/recipe-build.txt"
 fi
 
+summary() {
+  echo
+  echo "$passed passed, $failed failed, $skipped skipped"
+  [ "$failed" -eq 0 ]
+}
+
+# A host too old to load arirov: 2-4 can't run on it.
+if [ -n "$skip_host" ]; then
+  skip "arigl check: $skip_host"
+  skip "arigl snapshot --terminal: $skip_host"
+  skip "arigl snapshot --png: $skip_host"
+  summary
+  exit
+fi
+
 # --- 2. arigl check -----------------------------------------------------------------------------
 "$ARIGL" check "$main" >"$out/check.txt" 2>&1
 echo "exit $?" >>"$out/check.txt"
@@ -157,6 +176,4 @@ else
   skip "arigl snapshot --png: no display (ARIROV_TEST_PNG=1 tries offscreen anyway)"
 fi
 
-echo
-echo "$passed passed, $failed failed, $skipped skipped"
-[ "$failed" -eq 0 ]
+summary

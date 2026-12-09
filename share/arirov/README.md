@@ -61,6 +61,10 @@ cvcpkg.org with `ci/arirov/install-hosts.sh`):
 - `arigl snapshot --png`: the main window against `tests/arirov/golden/arirov.png`, with libcvc's
   tolerance for its goldens (`tests/arirov/png_compare.py`).
 
+While the newest arigl on cvcpkg.org has a libcvc older than `meta.min_libcvc`, the workflow runs
+only the launcher and recipe tests and marks the other three skipped, with a warning in the job's
+summary. `workflow_dispatch` runs it again after a libcvc release.
+
 ## Not here yet (AR1 part 2)
 
 - **A scripted run of each tool on a fixture.** The stock hosts can't run one yet: `ari test` has
