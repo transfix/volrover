@@ -1,0 +1,134 @@
+# arirov
+
+**arirov** is VolumeRover as an [Ariadne](https://github.com/transfix/libcvc/blob/master/docs/ARIADNE.md)
+application: open volumes, surfaces and contours, browse them as datasets, and run VolumeRover's
+tools on them. It is documents and a small Python package: `share/arirov/main.ari`, its icons and
+`share/arirov/python/arirov`. Every node type, job and verb it uses is libcvc's, and every tool
+window is a component of libcvc's library. It runs in `ariglx` (arigl with an embedded Python), so
+Python extensions and Python programs work in its context, and in `ariglx-web` in a browser. The
+stock `arigl` runs it too, without the Python.
+
+It lives here, beside the legacy VolumeRover2 and volrover3 it replaces, until it reaches parity
+(libcvc's [apps roadmap](https://github.com/transfix/libcvc/blob/master/docs/roadmap/VOLROVER-TEXMOL-APPS-ROADMAP.md),
+§5 and §9 item 2). It is built the way [nicotina](https://github.com/cy-pca/nicotina) is.
+
+> **Status: AR1 part 1.** It needs libcvc 4.0.16 or newer (`meta.min_libcvc`): `data-new`,
+> `data-close`, the mesh encoder and optional `python:` blocks came in transfix/libcvc#1755.
+
+## Running it
+
+```bash
+cvcpkg install ariglx                # libcvc 4.0.16 or newer
+bin/arirov                           # a window: ariglx run share/arirov/main.ari
+bin/arirov -- vh4.rawiv head.off     # with datasets open (files, or https:// with --net-allow)
+bin/arirov --no-python               # the stock arigl: no Python console, extensions or programs
+bin/arirov --terminal                # drawn in the terminal
+bin/arirov --app myapp.py            # a Python program in arirov's context
+ARIROV_ARIGL=~/libcvc/build/bin/ariglx bin/arirov    # a libcvc build
+```
+
+Once the `arirov` recipe (`recipes/arirov`) is published, `cvcpkg install arirov` installs the
+documents, the package and the launcher beside ariglx. On Windows the launcher is
+`bin\arirov.cmd`.
+
+**In a browser:** https://transfix.github.io/volrover/ runs arirov in ariglx-web, with the datasets
+libcvc's demos use (VolRover's `vh4.rawiv` CT and TexMol's `head.off`) open.
+`.github/workflows/arirov-pages.yml` builds it (`ci/arirov/pages.sh`) and deploys it from master.
+
+## Python: extensions and programs
+
+`main.ari`'s `python:` block puts `share/arirov/python` on `sys.path`, imports the `arirov`
+package and calls `arirov.load_extensions()`. The console's cells (View > Dev tools > Python
+console) run in the same namespace, with `arirov` imported.
+
+**An extension** is a module with `setup(host)`, called with the `pycvc.ari.Host` running arirov:
+it adds functions the document's programs can call (`host.function`), watches state
+(`host.watch`), runs on each frame (`host.on_frame`) and calls arirov's helpers. Name it in
+`ARIROV_EXTENSIONS` (commas or spaces between names) and put its directory on the host's
+`--python-path`, or register it from an installed package as an entry point in the group
+`arirov.extensions`. One that fails to load is reported on stderr, and the others still load.
+
+```python
+# myext.py:  ARIROV_EXTENSIONS=myext bin/arirov --python-path .
+import arirov
+
+def setup(host):
+    @host.function("myext-count")
+    def count():
+        return len(arirov.datasets())
+
+    arirov.status("myext: ready")
+```
+
+**A program** runs arirov inside itself: `arirov.start(args)` loads `main.ari` (with `args` as the
+datasets to open) and returns the Host, and the program adds what it needs before `host.run()`.
+`bin/arirov --app myapp.py` runs one with the package on its path.
+
+```python
+import arirov
+
+host = arirov.start(["vh4.rawiv"])
+host.on_frame(lambda dt: None)       # the program's own work, each frame
+host.run()
+```
+
+The package's helpers: `arirov.host()`, `arirov.datasets()` (the data browser's rows: name, kind,
+key, shown), `arirov.open_dataset(uri)`, `arirov.status(text)`, `arirov.loaded` and
+`arirov.failed` (the extensions), `arirov.DOCUMENT`.
+
+## What it does
+
+- **Menus.** File (Open, Save, Close, Quit), View (the data browser, the volume grid, the transfer
+  function, the raycast, viewer settings, the camera, Dev tools), Tools, Segmentation, Meshing,
+  and Help (About), which joins the shell's Help menu when arirov runs inside libcvc's shell.
+- **Datasets.** Each file the user opens (File > Open, `file_dialog:` and `data-open`) is a dataset
+  under the app's prefix, `data.d0`, `data.d1`, ..., never reused. The data browser lists them (a
+  `table`: show, name, kind, status, current) with Make current, Rename, Save and Close, the
+  selected one's outputs in a `tree`. Close frees the dataset (`data-close`).
+- **The current volume.** Every volume tool takes it as its input. `data.volume` is a dataset of
+  the app's own whose volume is the chosen one's (`data-put` of that very volume, no copy), so the
+  main view's raycast, `volume_grid` (GenSeg on its Segmentation tab), the filters and the
+  material classes all follow the data browser's choice: VolumeRover2's View > Select Current
+  Volume. `data.geometry` does the same for the surface tools and `data.contours` for the contour
+  tiler.
+- **Tools.** Each window is `include:`d from libcvc's collections: `volume/` (the volume grid,
+  the filters, the material classes, the transfer function), `mesh/` (Tight Cocone, pockets and
+  tunnels, secondary structures, the skeleton and mesh tools, the contour tiler, LBIE), `params/`
+  (the GenSeg, tiler and skeleton panels) and `dev/` (processes, the state inspector, the exec
+  console, the Python console). Each data
+  tool runs as a job beside the frame; its result becomes a new dataset (`data-new`, then
+  `data-put`), named for the tool and its input, and a filtered volume is made current in place
+  of its input. A Jobs window lists every tool's progress, with Stop.
+
+## Tests
+
+`tests/arirov/run.sh` runs on ariglx (`.github/workflows/arirov.yml` installs it from cvcpkg.org
+with `ci/arirov/install-hosts.sh`):
+
+- the launcher, from the checkout and from a prefix the recipe's `build.sh` installed into;
+- the `arirov` package against a stand-in host (`tests/arirov/test_arirov_package.py`, no
+  Ariadne host needed);
+- `ariglx check`: it loads with no warning;
+- `ariglx snapshot --terminal`: the menu bar and the data browser as text;
+- Python in the host: an extension (`tests/arirov/ext_probe.py`, through `ARIROV_EXTENSIONS`) and
+  a program (`tests/arirov/app_probe.py`, as `--app` runs it) each run in arirov's context;
+- `ariglx snapshot --png`: the main window against `tests/arirov/golden/arirov.png`, with libcvc's
+  tolerance for its goldens (`tests/arirov/png_compare.py`).
+
+While the newest ariglx on cvcpkg.org has a libcvc older than `meta.min_libcvc`, the workflow runs
+only the launcher, recipe and package tests and marks the others skipped, with a warning in the
+job's summary; the Pages workflow builds and checks the page but does not deploy it. After a libcvc
+release, re-run the jobs (or `workflow_dispatch`); the Pages workflow's daily run picks it up too.
+
+## Not here yet (AR1 part 2)
+
+- **A scripted run of each tool on a fixture.** The stock hosts can't run one yet: `ari test` has
+  no GL scene and `arigl` has no test command. libcvc ran it as a C++ test before arirov moved here
+  (`cvcgl_arirov`, in transfix/libcvc#1755's history); it comes back as test documents once
+  `arigl` can run them.
+- **The skeleton and LBIE on the current dataset.** `mesh_lab` and `fe_lab` read a file of their
+  own (their window's File field) and start from a built-in placeholder, so they do not take the
+  current geometry or volume, and their results are not datasets yet.
+- Save asks for a name, not a place; File > Save / Load Property Map; Help > About's version line.
+- **A shared scene.** Several arirov clients on the same loaded data, through an arisrvx
+  instance: planned once arirov is deployed.

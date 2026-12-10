@@ -1,0 +1,73 @@
+name: arirov
+
+# arirov's tests (tests/arirov/run.sh), on pull requests and pushes that touch it: the launcher and
+# the recipe's install, the arirov Python package, `ariglx check`, the main window as text, an
+# extension and a program in arirov's context, and the main window against its golden image under
+# Xvfb with Mesa.
+#
+# They run ariglx from cvcpkg.org (ci/arirov/install-hosts.sh), as a person installs it, never a
+# libcvc build: arirov is documents over libcvc's component library, and a libcvc feature it needs
+# ships in a libcvc release first. While the newest ariglx's libcvc is older than
+# share/arirov/main.ari's meta.min_libcvc, that host can't load arirov: the install step warns, and
+# run.sh runs only the launcher, recipe and package tests and marks the host tests skipped. After
+# the release, re-running the job (or workflow_dispatch, from master) installs the new ariglx.
+# arirov-pages.yml builds and deploys the browser page.
+#
+# The legacy VolumeRover's build is ci.yml's; this workflow is arirov's alone.
+
+on:
+  pull_request:
+    paths:
+      - 'share/arirov/**'
+      - 'bin/arirov'
+      - 'bin/arirov.cmd'
+      - 'recipes/arirov/**'
+      - 'tests/arirov/**'
+      - 'ci/arirov/**'
+      - '.github/workflows/arirov.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'share/arirov/**'
+      - 'bin/arirov'
+      - 'bin/arirov.cmd'
+      - 'recipes/arirov/**'
+      - 'tests/arirov/**'
+      - 'ci/arirov/**'
+      - '.github/workflows/arirov.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: arirov-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: cvcpkg
+        run: |
+          python -m pip install --quiet 'cvcpkg @ git+https://github.com/cy-pca/cvcpkg@master'
+          echo "cvcpkg: $(command -v cvcpkg) $(cvcpkg --version)"
+      - name: Install ariglx, Xvfb and Mesa (cvcpkg)
+        run: bash ci/arirov/install-hosts.sh ~/arirov-ci
+      - name: tests/arirov/run.sh
+        env:
+          ARIROV_TEST_OUT: ${{ runner.temp }}/out
+          SDL_AUDIO_DRIVER: dummy
+        run: ARIGL=~/arirov-ci/deps/bin/ariglx bash tests/arirov/run.sh
+      - name: Snapshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: arirov-test-out
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore

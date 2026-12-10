@@ -1,0 +1,156 @@
+#!/bin/sh
+# arirov: run arirov, VolumeRover as an Ariadne application, in an Ariadne host.
+#
+#   arirov [--no-python] [--terminal] [--dry-run] [host flags...] [-- FILE-or-URI...]
+#   arirov --app PROG.py [--terminal] [--dry-run] [host flags...] [-- program args...]
+#
+# It runs `ariglx run` on share/arirov/main.ari: ImGui over the VTK scene, in a window, with an
+# embedded Python, so the Python console (View > Dev tools), Python extensions ($ARIROV_EXTENSIONS,
+# share/arirov/python/arirov/__init__.py) and Python programs work in arirov's context.
+# --no-python runs the stock arigl instead: the same app without them. --terminal draws it in the
+# terminal, the scene behind the widgets (`run --terminal`).
+#
+# --app PROG.py runs a Python program in arirov's context: `ariglx run PROG.py`, with
+# share/arirov/python on sys.path, so the program imports arirov and calls arirov.start() for the
+# Host with arirov loaded, adds its own functions, and runs it.
+#
+# Other options go to the host before the document (--fps 30, --width 1280, --python-path DIR,
+# --net-allow ORIGIN, ...). Arguments after -- are arirov's datasets to open (a relative path is
+# made absolute here, since the document resolves one against its own directory), or with --app
+# the program's.
+#
+# The documents are in <prefix>/share/arirov, where <prefix> is this script's directory's parent,
+# so the same script works from an install and from a checkout. ariglx and arigl are taken from
+# <prefix>/bin, else from PATH; ARIROV_ARIGL names another (a libcvc build). arirov needs libcvc
+# 4.0.16 or newer (its main.ari's meta.min_libcvc).
+set -eu
+
+me=arirov
+
+usage() {
+  cat <<EOF
+usage: $me [--no-python] [--terminal] [--dry-run] [host flags...] [-- FILE-or-URI...]
+       $me --app PROG.py [--terminal] [--dry-run] [host flags...] [-- program args...]
+
+  --no-python    run in the stock arigl: no Python console, extensions or programs
+  --app PROG.py  run a Python program in arirov's context (ariglx run PROG.py)
+  --terminal     draw in the terminal (run --terminal)
+  --dry-run      print the host command instead of running it
+  -h, --help     this help
+
+Other options go to the host (ariglx, or arigl) before the document. Arguments
+after -- are the datasets to open, or with --app the program's arguments.
+Extensions: ARIROV_EXTENSIONS=mod1,mod2 $me --python-path DIR
+EOF
+}
+
+die() {
+  printf '%s: %s\n' "$me" "$*" >&2
+  exit 2
+}
+
+# This script's real directory, through any symlinks (a cvcpkg shim, ~/bin/arirov).
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+bindir=$(cd "$(dirname "$self")" && pwd -P)
+prefix=$(dirname "$bindir")
+share=$prefix/share/arirov
+[ -f "$share/main.ari" ] || die "arirov's documents are not in $share"
+
+no_python=
+app=
+terminal=
+dry_run=
+host_args=
+doc_args=
+
+# Append a word to a list kept as a quoted string, for `eval set --` later.
+quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+host_args_add() { host_args="$host_args $(quote "$1")"; }
+doc_args_add() { doc_args="$doc_args $(quote "$1")"; }
+# A dataset argument: an existing relative path made absolute; a URI or anything else as given.
+dataset_arg() {
+  case $1 in
+    *://* | /*) printf '%s' "$1" ;;
+    *)
+      if [ -e "$1" ]; then
+        printf '%s/%s' "$(cd "$(dirname "$1")" && pwd -P)" "$(basename "$1")"
+      else
+        printf '%s' "$1"
+      fi
+      ;;
+  esac
+}
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --no-python) no_python=1; shift ;;
+    --app)
+      [ $# -ge 2 ] || die "--app needs a program (--app PROG.py)"
+      app=$2
+      shift 2
+      ;;
+    --app=*) app=${1#--app=}; shift ;;
+    --terminal) terminal=1; shift ;;
+    --dry-run) dry_run=1; shift ;;
+    -h | --help) usage; exit 0 ;;
+    --)
+      shift
+      for a in "$@"; do
+        if [ -n "$app" ]; then doc_args_add "$a"; else doc_args_add "$(dataset_arg "$a")"; fi
+      done
+      break
+      ;;
+    *) host_args_add "$1"; shift ;;
+  esac
+done
+if [ -n "$app" ]; then
+  [ -z "$no_python" ] || die "--app runs a Python program: it needs ariglx, not --no-python"
+  [ -f "$app" ] || die "--app: no program $app"
+  app=$(dataset_arg "$app")
+fi
+
+# A host: $ARIROV_ARIGL, else <prefix>/bin, else PATH.
+find_host() { # name
+  if [ -x "$prefix/bin/$1" ]; then
+    printf '%s\n' "$prefix/bin/$1"
+  else
+    command -v "$1" 2>/dev/null || true
+  fi
+}
+
+if [ -n "${ARIROV_ARIGL:-}" ]; then
+  [ -x "$ARIROV_ARIGL" ] || die "ARIROV_ARIGL names $ARIROV_ARIGL, which is not a program"
+  host=$ARIROV_ARIGL
+elif [ -n "$no_python" ]; then
+  host=$(find_host arigl)
+  [ -n "$host" ] ||
+    die "arigl is not installed: looked in $prefix/bin and on PATH (cvcpkg install arigl)"
+else
+  host=$(find_host ariglx)
+  [ -n "$host" ] || die "ariglx is not installed: looked in $prefix/bin and on PATH" \
+    "(cvcpkg install ariglx; or --no-python for the stock arigl)"
+fi
+
+set -- run
+[ -n "$terminal" ] && set -- "$@" --terminal
+[ -n "$app" ] && set -- "$@" --python-path "$share/python"
+eval "set -- \"\$@\" $host_args"
+if [ -n "$app" ]; then set -- "$@" "$app"; else set -- "$@" "$share/main.ari"; fi
+eval "set -- \"\$@\" $doc_args"
+
+if [ -n "$dry_run" ]; then
+  printf '%s' "$host"
+  for a in "$@"; do printf ' %s' "$(quote "$a")"; done
+  printf '\n'
+  exit 0
+fi
+exec "$host" "$@"
