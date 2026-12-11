@@ -114,8 +114,7 @@ with `ci/arirov/install-hosts.sh`):
   a program (`tests/arirov/app_probe.py`, as `--app` runs it) each run in arirov's context (the
   program as a `snapshot --png`: a Python program needs a window, so a display or Xvfb);
 - `ariglx snapshot --png`: the main window against `tests/arirov/golden/arirov.png`, with libcvc's
-  tolerance for its goldens (`tests/arirov/png_compare.py`), with the frame-rate readout off
-  (`--set viewers.main.hud.enabled=0`), since it measures real time.
+  tolerance for its goldens (`tests/arirov/png_compare.py`).
 
 While the newest ariglx on cvcpkg.org has a libcvc older than `meta.min_libcvc`, the workflow runs
 only the launcher, recipe and package tests and marks the others skipped, with a warning in the
