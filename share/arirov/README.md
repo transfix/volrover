@@ -111,7 +111,8 @@ with `ci/arirov/install-hosts.sh`):
 - `ariglx check`: it loads with no warning;
 - `ariglx snapshot --terminal`: the menu bar and the data browser as text;
 - Python in the host: an extension (`tests/arirov/ext_probe.py`, through `ARIROV_EXTENSIONS`) and
-  a program (`tests/arirov/app_probe.py`, as `--app` runs it) each run in arirov's context;
+  a program (`tests/arirov/app_probe.py`, as `--app` runs it) each run in arirov's context (the
+  program as a `snapshot --png`: a Python program needs a window, so a display or Xvfb);
 - `ariglx snapshot --png`: the main window against `tests/arirov/golden/arirov.png`, with libcvc's
   tolerance for its goldens (`tests/arirov/png_compare.py`).
 

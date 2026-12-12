@@ -18,7 +18,8 @@
 #  4. snapshot --terminal: the main window as text, its menu bar and its data browser, empty and
 #     with two datasets named on the command line (tests/arirov/data).
 #  5. Python in the host (a scripting host only): an extension ($ARIROV_EXTENSIONS) loads and runs
-#     in arirov's context, and a program does (bin/arirov --app's command line).
+#     in arirov's context, and, where there is a display, a program does (bin/arirov --app's
+#     command line, as a snapshot --png: a Python program runs in a window, not --terminal).
 #  6. snapshot --png: the main window against tests/arirov/golden/arirov.png (png_compare.py,
 #     libcvc's tolerance), where there is a display (Xvfb in CI).
 #
@@ -174,6 +175,9 @@ if [ -n "$skip_host" ]; then
 fi
 
 host=$(basename "$ARIGL")
+# A display for the window snapshots (5's program, 6), or ARIROV_TEST_PNG=1 to try offscreen.
+display=''
+if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || [ "${ARIROV_TEST_PNG:-}" = 1 ]; then display=1; fi
 # --- 3. check ------------------------------------------------------------------------------------
 "$ARIGL" check "$main" >"$out/check.txt" 2>&1
 echo "exit $?" >>"$out/check.txt"
@@ -214,17 +218,31 @@ if "$ARIGL" python -c 'import sys' >/dev/null 2>&1; then
   echo "exit $?" >>"$out/extension.txt"
   check "$host: an extension loads and runs in arirov's context" "$out/extension.txt" \
     "ext_probe: 1 frame, 0 datasets" "exit 0"
-  "$ARIGL" snapshot --terminal --frames 60 --width 120 --height 40 \
-    --python-path "$share/python" "$here/app_probe.py" >"$out/app.txt" 2>&1
-  echo "exit $?" >>"$out/app.txt"
-  check "$host: a program runs in arirov's context (--app)" "$out/app.txt" \
-    "app_probe: twice 21 = 42" File View Tools "exit 0"
+  # A Python program runs in a window (or snapshot --png); --terminal takes only a document.
+  if [ -n "$display" ]; then
+    "$ARIGL" snapshot --frames 60 --width 480 --height 360 --png "$out/app.png" \
+      --python-path "$share/python" "$here/app_probe.py" >"$out/app.txt" 2>&1
+    echo "exit $?" >>"$out/app.txt"
+    # libcvc 4.0.16's GL runtime binding has no set_document_args, which Host.load(path, args)
+    # (arirov.start) calls: the program can't load arirov on that host. A host with the fix runs it.
+    if grep -q "has no attribute 'set_document_args'" "$out/app.txt"; then
+      skip "$host: a program in arirov's context (--app): this ariglx's AriRuntime has no \
+set_document_args (a libcvc bug; $out/app.txt)"
+    elif [ -s "$out/app.png" ]; then
+      check "$host: a program runs in arirov's context (--app)" "$out/app.txt" \
+        "status: app_probe: twice 21 = 42" "exit 0"
+    else
+      fail "$host: a program runs in arirov's context (--app): no picture" "$out/app.txt"
+    fi
+  else
+    skip "$host: a program in arirov's context (--app): no display (ARIROV_TEST_PNG=1: offscreen)"
+  fi
 else
   skip "Python in the host: $host is not a scripting host (ariglx)"
 fi
 
 # --- 6. snapshot --png against the golden -------------------------------------------------------
-if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || [ "${ARIROV_TEST_PNG:-}" = 1 ]; then
+if [ -n "$display" ]; then
   "$ARIGL" snapshot --frames 60 --width 960 --height 720 --png "$out/arirov.png" "$main" \
     >"$out/png.txt" 2>&1
   echo "exit $?" >>"$out/png.txt"
