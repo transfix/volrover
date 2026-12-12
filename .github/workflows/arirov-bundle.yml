@@ -3,8 +3,10 @@ name: arirov-bundle
 # arirov's release archives (ci/arirov/bundle.sh): per platform, a hermetic cvcpkg prefix with
 # ariglx from cvcpkg.org and its whole runtime closure, and arirov installed into it by its recipe,
 # archived, then unpacked elsewhere and checked there: ariglx and its Python start from the
-# unpacked copy, the launcher runs them, and tests/arirov/run.sh runs on it (the GL tests need a
-# display, which these runners lack, so run.sh skips them; arirov.yml runs them under Xvfb).
+# unpacked copy, the launcher runs them, and tests/arirov/run.sh runs on it. The runners have no
+# GPU, so ci/arirov/software-gl.sh first gives the unpacked copy Mesa's software OpenGL (and, on
+# Linux, Xvfb, under which run.sh also draws the window and compares it with its golden). A desktop
+# has its own display and GL driver; the archive carries neither.
 #
 # release.yml calls this on a release tag (v*), and its release job attaches each archive this
 # uploads (package-arirov-PLATFORM-ARCH) beside VolumeRover's packages. Pull requests that touch
@@ -70,6 +72,12 @@ jobs:
         env:
           VERSION: ${{ inputs.version || (github.event.pull_request.number && format('pr{0}', github.event.pull_request.number)) || 'dev' }}
         run: bash ci/arirov/bundle.sh "$RUNNER_TEMP/arirov-bundle" "$VERSION"
+      # Only for the host tests, which an archive that isn't releasable skips.
+      - name: A software OpenGL for the unpacked copy (ci/arirov/software-gl.sh)
+        if: steps.bundle.outputs.releasable == 'true'
+        env:
+          PREFIX: ${{ steps.bundle.outputs.prefix }}
+        run: bash ci/arirov/software-gl.sh "$PREFIX" "$RUNNER_TEMP/xvfb.log"
       - name: tests/arirov/run.sh, on the unpacked archive
         env:
           ARIGL: ${{ steps.bundle.outputs.host }}

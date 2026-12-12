@@ -4,10 +4,10 @@
 # component library, cvcGL, vtk, ImGui, SDL3, CPython 3.12 with numpy and pycvc), as
 # `cvcpkg install ariglx` lays it out, and arirov installed into it by its recipe's build.sh
 # (recipes/arirov), as `cvcpkg install arirov` will. The machine it is unpacked on needs nothing
-# else. What only building against the prefix needs is left out: headers, static and import
-# libraries, CMake and pkg-config files, debug symbols (on Windows they are most of its 2.6 GB:
-# grpc's import libraries alone are 0.8 GB), and cvcpkg's activation scripts, which name the
-# directory the prefix was installed in.
+# else but what a desktop has: a display and an OpenGL driver (3.2 or newer). What only building
+# against the prefix needs is left out: headers, static and import libraries, CMake and pkg-config
+# files, debug symbols (on Windows they are most of its 2.6 GB: grpc's import libraries alone are
+# 0.8 GB), and cvcpkg's activation scripts, which name the directory the prefix was installed in.
 #
 #   ci/arirov/bundle.sh ROOT [VERSION]       VERSION: a release tag (v2.1.0 names it 2.1.0); dev
 #
@@ -18,12 +18,14 @@
 # ROOT/unpacked: the checks run where nothing can reach the directory it was built in, as on a
 # user's machine. Here, ariglx starts there with the archive's Python, and the launcher runs the
 # archive's ariglx on the archive's main.ari. tests/arirov/run.sh, with ARIGL set to the `host`
-# output, runs the rest.
+# output, runs the rest; on a CI runner, which has no GPU, ci/arirov/software-gl.sh gives the
+# `prefix` output a software OpenGL first.
 #
-# Outputs (arirov_output): stem, archive, host (the unpacked ariglx), libcvc, and releasable: true
-# when the prefix's libcvc is at least share/arirov/main.ari's meta.min_libcvc. When it is not, the
-# archive is still built and checked, with a warning, and ARIROV_SKIP_HOST_TESTS is set for run.sh
-# (as ci/arirov/install-hosts.sh sets it); a release leaves such an archive out.
+# Outputs (arirov_output): stem, archive, prefix (the unpacked copy), host (its ariglx), libcvc,
+# and releasable: true when the prefix's libcvc is at least share/arirov/main.ari's
+# meta.min_libcvc. When it is not, the archive is still built and checked, with a warning, and
+# ARIROV_SKIP_HOST_TESTS is set for run.sh (as ci/arirov/install-hosts.sh sets it); a release
+# leaves such an archive out.
 set -euo pipefail
 
 [[ $# -ge 1 && $# -le 2 ]] || { echo "usage: $0 ROOT [VERSION]" >&2; exit 2; }
@@ -97,7 +99,8 @@ tools on them.
 
 This directory is a cvcpkg prefix: ariglx $ariglx_v (libcvc $libcvc_v, Python $python_v) and
 everything it needs to run, from cvcpkg.org, with arirov installed into it. Nothing else needs to
-be installed, and the directory can be moved anywhere. What only building against it needs
+be installed but what a desktop has: a display and an OpenGL driver, 3.2 or newer (on Linux, the
+one libglvnd finds). The directory can be moved anywhere. What only building against it needs
 (headers, static and import libraries, CMake files, debug symbols) is left out:
 "cvcpkg install ariglx" makes the whole prefix.
 
@@ -195,6 +198,7 @@ esac
 
 arirov_output "stem=$stem"
 arirov_output "archive=$archive"
+arirov_output "prefix=$u"
 arirov_output "host=$host"
 arirov_output "libcvc=$libcvc_v"
 if arirov_at_least "$libcvc_v" "$want"; then
