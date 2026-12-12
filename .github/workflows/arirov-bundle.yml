@@ -1,0 +1,103 @@
+name: arirov-bundle
+
+# arirov's release archives (ci/arirov/bundle.sh): per platform, a hermetic cvcpkg prefix with
+# ariglx from cvcpkg.org and its whole runtime closure, and arirov installed into it by its recipe,
+# archived, then unpacked elsewhere and checked there: ariglx and its Python start from the
+# unpacked copy, the launcher runs them, and tests/arirov/run.sh runs on it. The runners have no
+# GPU, so ci/arirov/software-gl.sh first gives the unpacked copy Mesa's software OpenGL (and, on
+# Linux, Xvfb, under which run.sh also draws the window and compares it with its golden). A desktop
+# has its own display and GL driver; the archive carries neither.
+#
+# release.yml calls this on a release tag (v*), and its release job attaches each archive this
+# uploads (package-arirov-PLATFORM-ARCH) beside VolumeRover's packages. Pull requests that touch
+# arirov run it too, so the archives are tested before a release needs them. An archive whose
+# ariglx has a libcvc older than share/arirov/main.ari's meta.min_libcvc is built and checked (the
+# host-free tests), with a warning, and not uploaded: a release leaves it out.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The release tag the archives are named for (v2.1.0 names them 2.1.0).
+        type: string
+        required: true
+  pull_request:
+    paths:
+      - 'share/arirov/**'
+      - 'bin/arirov'
+      - 'bin/arirov.cmd'
+      - 'recipes/arirov/**'
+      - 'tests/arirov/**'
+      - 'ci/arirov/**'
+      - '.github/workflows/arirov-bundle.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: arirov-bundle-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    name: arirov ${{ matrix.platform }}-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # ubuntu-22.04: glibc 2.35, the floor cvcpkg builds ariglx for, so the archive is checked
+          # on the oldest Linux it supports.
+          - { os: ubuntu-22.04, platform: linux, arch: x86_64 }
+          - { os: ubuntu-22.04-arm, platform: linux, arch: arm64, experimental: true }
+          - { os: macos-15, platform: macos, arch: arm64 }
+          - { os: windows-2022, platform: windows, arch: x86_64 }
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.experimental == true }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: cvcpkg
+        run: |
+          python -m pip install --quiet 'cvcpkg @ git+https://github.com/cy-pca/cvcpkg@master'
+          echo "cvcpkg: $(command -v cvcpkg) $(cvcpkg --version)"
+      - name: Build, archive, unpack and check (ci/arirov/bundle.sh)
+        id: bundle
+        env:
+          VERSION: ${{ inputs.version || (github.event.pull_request.number && format('pr{0}', github.event.pull_request.number)) || 'dev' }}
+        run: bash ci/arirov/bundle.sh "$RUNNER_TEMP/arirov-bundle" "$VERSION"
+      # Only for the host tests, which an archive that isn't releasable skips.
+      - name: A software OpenGL for the unpacked copy (ci/arirov/software-gl.sh)
+        if: steps.bundle.outputs.releasable == 'true'
+        env:
+          PREFIX: ${{ steps.bundle.outputs.prefix }}
+        run: bash ci/arirov/software-gl.sh "$PREFIX" "$RUNNER_TEMP/xvfb.log"
+      - name: tests/arirov/run.sh, on the unpacked archive
+        env:
+          ARIGL: ${{ steps.bundle.outputs.host }}
+          ARIROV_TEST_OUT: ${{ runner.temp }}/out
+          PYTHON: python
+          SDL_AUDIO_DRIVER: dummy
+        run: bash tests/arirov/run.sh
+      - name: The archive
+        if: steps.bundle.outputs.releasable == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-arirov-${{ matrix.platform }}-${{ matrix.arch }}
+          path: ${{ steps.bundle.outputs.archive }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Test outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: arirov-bundle-test-out-${{ matrix.platform }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore

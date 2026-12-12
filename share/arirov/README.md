@@ -27,6 +27,18 @@ bin/arirov --app myapp.py            # a Python program in arirov's context
 ARIROV_ARIGL=~/libcvc/build/bin/ariglx bin/arirov    # a libcvc build
 ```
 
+**From a release.** Each VolumeRover release (a `v*` tag) has arirov's archives beside its other
+packages, `arirov-VERSION-PLATFORM-ARCH` (`.tar.gz` on Linux, `.zip` on macOS and Windows), for
+Linux x86_64 and arm64, macOS arm64 and Windows x86_64. Each is a hermetic cvcpkg prefix: ariglx
+and everything it needs to run from cvcpkg.org (libcvc, its component library, vtk, SDL3, CPython
+with numpy), and arirov installed into it by its recipe; headers, static and import libraries and
+debug symbols are left out. Unpack it anywhere and run `bin/arirov` (`bin\arirov.cmd` on
+Windows); nothing else is installed. `.github/workflows/arirov-bundle.yml` builds them
+(`ci/arirov/bundle.sh`), unpacks each in another directory and runs ariglx, its Python, the
+launcher and `tests/arirov/run.sh` there, on each pull request that touches arirov and on the tag,
+where `release.yml`'s release job attaches them. A platform whose ariglx has a libcvc older than
+`meta.min_libcvc` is left out of the release, with a warning.
+
 Once the `arirov` recipe (`recipes/arirov`) is published, `cvcpkg install arirov` installs the
 documents, the package and the launcher beside ariglx. On Windows the launcher is
 `bin\arirov.cmd`.
