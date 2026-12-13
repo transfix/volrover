@@ -20,8 +20,9 @@
 #  5. Python in the host (a scripting host only): an extension ($ARIROV_EXTENSIONS) loads and runs
 #     in arirov's context, and, where there is a display, a program does (bin/arirov --app's
 #     command line, as a snapshot --png: a Python program runs in a window, not --terminal).
-#  6. snapshot --png: the main window against tests/arirov/golden/arirov.png (png_compare.py,
-#     libcvc's tolerance), where there is a display (Xvfb in CI).
+#  6. snapshot --png: the main window against tests/arirov/golden/arirov.png, or the machine's own
+#     arirov-$(uname -m).png where there is one (png_compare.py, libcvc's tolerance), where there is
+#     a display (Xvfb in CI).
 #
 # Not here yet (libcvc's apps roadmap §5.3, AR1 part 2): the scripted run of each tool on a
 # fixture, which needs a host test command (`arigl test`, transfix/libcvc#1801).
@@ -98,7 +99,9 @@ launch() { # launch NAME [ENV=VALUE...] -- [arirov args...]: bin/arirov's output
   local envs=()
   while [ $# -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
   shift
-  (cd "$work/data" && env "${envs[@]}" sh "$root/bin/arirov" "$@") >"$out/$name.txt" 2>&1
+  # ${envs[@]+...}: macOS's bash 3.2 calls an empty array unbound under set -u.
+  (cd "$work/data" && env ${envs[@]+"${envs[@]}"} sh "$root/bin/arirov" "$@") \
+    >"$out/$name.txt" 2>&1
   echo "exit $?" >>"$out/$name.txt"
 }
 
@@ -246,14 +249,18 @@ if [ -n "$display" ]; then
   "$ARIGL" snapshot --frames 60 --width 960 --height 720 --png "$out/arirov.png" "$main" \
     >"$out/png.txt" 2>&1
   echo "exit $?" >>"$out/png.txt"
+  # A machine's own golden where it has one: llvmpipe draws the viewport's one-pixel grid lines a
+  # little differently on aarch64 (arirov-aarch64.png) than on x86_64 (arirov.png).
+  golden=golden/arirov.png
+  [ -f "$here/golden/arirov-$(uname -m).png" ] && golden=golden/arirov-$(uname -m).png
   if [ -s "$out/arirov.png" ] && grep -q "exit 0" "$out/png.txt"; then
     if [ -z "$PYTHON" ]; then
       skip "$host snapshot --png: no python to compare it with its golden ($out/arirov.png)"
-    elif "$PYTHON" "$here/png_compare.py" "$out/arirov.png" "$here/golden/arirov.png" \
+    elif "$PYTHON" "$here/png_compare.py" "$out/arirov.png" "$here/$golden" \
       >"$out/png-compare.txt" 2>&1; then
-      pass "$host snapshot --png: $(cat "$out/png-compare.txt")"
+      pass "$host snapshot --png: $(cat "$out/png-compare.txt") ($golden)"
     else
-      fail "$host snapshot --png: against tests/arirov/golden/arirov.png" "$out/png-compare.txt"
+      fail "$host snapshot --png: against tests/arirov/$golden" "$out/png-compare.txt"
     fi
   else
     fail "$host snapshot --png: no picture" "$out/png.txt"

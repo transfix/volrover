@@ -167,9 +167,23 @@ jobs:
             build/*.exe
             build/*.zip
 
+  # ── arirov's archives ──
+  # arirov (share/arirov), VolumeRover as an Ariadne application, ships with each release: per
+  # platform, a hermetic cvcpkg prefix with ariglx and arirov (.github/workflows/arirov-bundle.yml),
+  # uploaded as package-arirov-* for the release job to attach.
+  arirov:
+    uses: ./.github/workflows/arirov-bundle.yml
+    with:
+      version: ${{ github.ref_name }}
+
   # ── Create GitHub Release ──
+  # It waits for arirov's archives but doesn't depend on them: a platform whose archive failed, or
+  # whose ariglx is older than arirov needs, is left out, and VolumeRover's packages still ship.
   release:
-    needs: [linux, macos, windows]
+    needs: [linux, macos, windows, arirov]
+    if: >-
+      ${{ !cancelled() && needs.linux.result == 'success' && needs.macos.result == 'success' &&
+      needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -183,12 +197,26 @@ jobs:
       - name: List artifacts
         run: find artifacts -type f | sort
 
+      - name: Describe arirov's archives
+        run: |
+          : >release-notes.md
+          if ls artifacts/arirov-* >/dev/null 2>&1; then
+            cat >release-notes.md <<'EOF'
+          **arirov**, VolumeRover as an Ariadne application, is in the `arirov-*` archives: one per
+          platform, with ariglx and everything it needs from cvcpkg.org. Unpack one and run
+          `bin/arirov` (`bin\arirov.cmd` on Windows); its `README-arirov.txt` says more.
+
+          EOF
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          body_path: release-notes.md
           generate_release_notes: true
           files: |
             artifacts/*.deb
             artifacts/*.dmg
             artifacts/*.exe
             artifacts/*.zip
+            artifacts/arirov-*.tar.gz

@@ -13,8 +13,9 @@
 # When the newest ariglx's libcvc is older than share/arirov/main.ari's meta.min_libcvc, that host
 # can't load arirov. Then it says so (a warning and the job summary), sets ARIROV_SKIP_HOST_TESTS
 # to the reason, so tests/arirov/run.sh runs only the tests that need no host (the launcher, the
-# recipe, the Python package) and marks the others skipped, and stops there. Otherwise it starts
-# Xvfb on :99. Settings go to $GITHUB_ENV, or are printed as exports when there is none.
+# recipe, the Python package) and marks the others skipped, and stops there. Otherwise it installs
+# Xvfb and Mesa and starts Xvfb on :99 (ci/arirov/software-gl.sh). Settings go to $GITHUB_ENV, or
+# are printed as exports when there is none.
 set -euo pipefail
 
 [[ $# -eq 1 ]] || { echo "usage: $0 ROOT" >&2; exit 2; }
@@ -46,14 +47,4 @@ if ! arirov_at_least "$have" "$want"; then
 fi
 echo "libcvc $have (arirov needs $want or newer)"
 
-cvcpkg install xvfb mesa --prefix "$deps" --config release --link shared
-
-log=$root/xvfb.log
-"$deps/bin/Xvfb" :99 -screen 0 1280x1024x24 >"$log" 2>&1 &
-for _ in $(seq 1 50); do
-  [ -e /tmp/.X11-unix/X99 ] && break
-  sleep 0.2
-done
-[ -e /tmp/.X11-unix/X99 ] || { echo "::error::Xvfb did not come up on :99" >&2; cat "$log" >&2; exit 1; }
-
-arirov_setenv "DISPLAY=:99" "LIBGL_ALWAYS_SOFTWARE=1" "GALLIUM_DRIVER=llvmpipe"
+bash "$(dirname "${BASH_SOURCE[0]}")/software-gl.sh" "$deps" "$root/xvfb.log"
