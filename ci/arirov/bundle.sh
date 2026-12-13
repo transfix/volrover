@@ -197,7 +197,12 @@ case "$dry" in
 esac
 
 arirov_output "stem=$stem"
-arirov_output "archive=$archive"
+# On Windows as D:/a/..., which actions/upload-artifact finds and Git Bash's /d/a/... it does not.
+if [ $platform = windows ]; then
+  arirov_output "archive=$(cygpath -m "$archive")"
+else
+  arirov_output "archive=$archive"
+fi
 arirov_output "prefix=$u"
 arirov_output "host=$host"
 arirov_output "libcvc=$libcvc_v"
