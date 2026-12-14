@@ -215,15 +215,23 @@ check_not "$host snapshot --terminal, with datasets: no warning but the viewport
   "$out/terminal-datasets-other.txt" "warning"
 
 # The current volume is drawn by VTK's GPU ray caster unless the user picks another renderer in
-# View > Volume rendering (render.renderer, a volume_render node's key); its window says which draws.
-# --set writes the key before the node seeds it, so the node starts on the renderer it names.
+# View > Volume rendering (render.renderer, a volume_render node's key); its window says which
+# draws. --set writes the renderer before the node seeds it, so the node starts on the one it
+# names. The window starts closed, and main.ari's state: block seeds that after any --set, so these
+# runs read a copy of share/arirov whose main.ari seeds it open.
+opened=$out/share-open
+rm -rf "$opened"
+cp -R "$share" "$opened"
+sed 's/volume_rendering: { open: 0 }/volume_rendering: { open: 1 }/' "$share/main.ari" \
+  >"$opened/main.ari"
 for r in vtk volren volslice; do
-  sets=(--set tree.volume_rendering.open=1)
-  [ "$r" = vtk ] || sets+=(--set "graphics.root.children.render.renderer=$r")
-  "$ARIGL" snapshot --terminal --frames 120 --width 140 --height 45 "${sets[@]}" "$main" \
-    "$fixtures/tiny.rawiv" >"$out/terminal-render-$r.txt" 2>&1
+  sets=()
+  [ "$r" = vtk ] || sets=(--set "graphics.root.children.render.renderer=$r")
+  "$ARIGL" snapshot --terminal --frames 120 --width 140 --height 45 ${sets[@]+"${sets[@]}"} \
+    "$opened/main.ari" "$fixtures/tiny.rawiv" >"$out/terminal-render-$r.txt" 2>&1
   echo "exit $?" >>"$out/terminal-render-$r.txt"
-  if [ "$r" = vtk ]; then what="the volume is drawn by VTK by default"; else what="picked, $r draws it"; fi
+  what="picked, $r draws it"
+  [ "$r" = vtk ] && what="the volume is drawn by VTK by default"
   check "$host snapshot --terminal: $what" "$out/terminal-render-$r.txt" \
     "Volume rendering" "drawn by $r" "exit 0"
 done
