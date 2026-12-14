@@ -16,7 +16,8 @@
 #     component library, every unit it includes is there, every function its programs call
 #     exists in this host).
 #  4. snapshot --terminal: the main window as text, its menu bar and its data browser, empty and
-#     with two datasets named on the command line (tests/arirov/data).
+#     with two datasets named on the command line (tests/arirov/data), and the volume renderer:
+#     VTK by default, volren or volslice when picked.
 #  5. Python in the host (a scripting host only): an extension ($ARIROV_EXTENSIONS) loads and runs
 #     in arirov's context, and, where there is a display, a program does (bin/arirov --app's
 #     command line, as a snapshot --png: a Python program runs in a window, not --terminal).
@@ -212,6 +213,20 @@ grep -v "widget type 'viewport' has no registered handler" "$out/terminal-datase
   >"$out/terminal-datasets-other.txt"
 check_not "$host snapshot --terminal, with datasets: no warning but the viewport placeholders" \
   "$out/terminal-datasets-other.txt" "warning"
+
+# The current volume is drawn by VTK's GPU ray caster unless the user picks another renderer in
+# View > Volume rendering (render.renderer, a volume_render node's key); its window says which draws.
+# --set writes the key before the node seeds it, so the node starts on the renderer it names.
+for r in vtk volren volslice; do
+  sets=(--set tree.volume_rendering.open=1)
+  [ "$r" = vtk ] || sets+=(--set "graphics.root.children.render.renderer=$r")
+  "$ARIGL" snapshot --terminal --frames 120 --width 140 --height 45 "${sets[@]}" "$main" \
+    "$fixtures/tiny.rawiv" >"$out/terminal-render-$r.txt" 2>&1
+  echo "exit $?" >>"$out/terminal-render-$r.txt"
+  if [ "$r" = vtk ]; then what="the volume is drawn by VTK by default"; else what="picked, $r draws it"; fi
+  check "$host snapshot --terminal: $what" "$out/terminal-render-$r.txt" \
+    "Volume rendering" "drawn by $r" "exit 0"
+done
 
 # --- 5. Python in the host ----------------------------------------------------------------------
 # A scripting host runs `HOST python -c ...` as a plain python3; a stock one has no python command.
