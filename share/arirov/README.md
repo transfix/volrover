@@ -12,13 +12,14 @@ It lives here, beside the legacy VolumeRover2 and volrover3 it replaces, until i
 (libcvc's [apps roadmap](https://github.com/transfix/libcvc/blob/master/docs/roadmap/VOLROVER-TEXMOL-APPS-ROADMAP.md),
 §5 and §9 item 2). It is built the way [nicotina](https://github.com/cy-pca/nicotina) is.
 
-> **Status: AR1 part 1.** It needs libcvc 4.0.16 or newer (`meta.min_libcvc`): `data-new`,
-> `data-close`, the mesh encoder and optional `python:` blocks came in transfix/libcvc#1755.
+> **Status: AR1 part 1.** It needs libcvc 4.0.17 or newer (`meta.min_libcvc`): `data-new`,
+> `data-close`, the mesh encoder and optional `python:` blocks came in transfix/libcvc#1755, and
+> the HLS Surface dialog in transfix/libcvc#1816.
 
 ## Running it
 
 ```bash
-cvcpkg install ariglx                # libcvc 4.0.16 or newer
+cvcpkg install ariglx                # libcvc 4.0.17 or newer
 bin/arirov                           # a window: ariglx run share/arirov/main.ari
 bin/arirov -- vh4.rawiv head.off     # with datasets open (files, or https:// with --net-allow)
 bin/arirov --no-python               # the stock arigl: no Python console, extensions or programs
@@ -104,13 +105,15 @@ key, shown), `arirov.open_dataset(uri)`, `arirov.status(text)`, `arirov.loaded` 
   Volume. `data.geometry` does the same for the surface tools and `data.contours` for the contour
   tiler.
 - **Tools.** Each window is `include:`d from libcvc's collections: `volume/` (the volume grid,
-  the filters, the material classes, the transfer function), `mesh/` (Tight Cocone, pockets and
-  tunnels, secondary structures, the skeleton and mesh tools, the contour tiler, LBIE), `params/`
-  (the GenSeg, tiler and skeleton panels) and `dev/` (processes, the state inspector, the exec
-  console, the Python console). Each data
-  tool runs as a job beside the frame; its result becomes a new dataset (`data-new`, then
-  `data-put`), named for the tool and its input, and a filtered volume is made current in place
-  of its input. A Jobs window lists every tool's progress, with Stop.
+  the filters, the material classes, the transfer function, the HLS surface), `mesh/` (Tight
+  Cocone, pockets and tunnels, secondary structures, the skeleton and mesh tools, the contour
+  tiler, LBIE), `params/` (the GenSeg, tiler and skeleton panels) and `dev/` (processes, the state
+  inspector, the exec console, the Python console). Each data tool runs as a job beside the frame;
+  its result becomes a new dataset (`data-new`, then `data-put`), named for the tool and its input,
+  and a filtered volume is made current in place of its input. Tools > HLS Surface (VolumeRover2's
+  dialog, libcvc's `cvc::hls_surface`) takes the current geometry's points; its volume is a new
+  dataset, and the main view draws the last one as its isosurface, at the level its run found, in
+  place of the geometry. A Jobs window lists every tool's progress, with Stop.
 
 ## Tests
 
@@ -126,7 +129,9 @@ with `ci/arirov/install-hosts.sh`):
   a program (`tests/arirov/app_probe.py`, as `--app` runs it) each run in arirov's context (the
   program as a `snapshot --png`: a Python program needs a window, so a display or Xvfb);
 - `ariglx snapshot --png`: the main window against `tests/arirov/golden/arirov.png`, with libcvc's
-  tolerance for its goldens (`tests/arirov/png_compare.py`).
+  tolerance for its goldens (`tests/arirov/png_compare.py`);
+- `ariglx test`: `main.ari`'s `tests:` block, each a tool's scripted run on data the test makes
+  (Tools > HLS Surface on the built-in bunny), offscreen where there is a display.
 
 While the newest ariglx on cvcpkg.org has a libcvc older than `meta.min_libcvc`, the workflow runs
 only the launcher, recipe and package tests and marks the others skipped, with a warning in the
@@ -135,10 +140,9 @@ release, re-run the jobs (or `workflow_dispatch`); the Pages workflow's daily ru
 
 ## Not here yet (AR1 part 2)
 
-- **A scripted run of each tool on a fixture.** The stock hosts can't run one yet: `ari test` has
-  no GL scene and `arigl` has no test command. libcvc ran it as a C++ test before arirov moved here
-  (`cvcgl_arirov`, in transfix/libcvc#1755's history); it comes back as test documents once
-  `arigl` can run them.
+- **A scripted run of the other tools.** `arigl test` (transfix/libcvc#1801) runs `main.ari`'s
+  `tests:`, which has HLS Surface's so far. libcvc ran the others as a C++ test before arirov moved
+  here (`cvcgl_arirov`, in transfix/libcvc#1755's history).
 - **The skeleton and LBIE on the current dataset.** `mesh_lab` and `fe_lab` read a file of their
   own (their window's File field) and start from a built-in placeholder, so they do not take the
   current geometry or volume, and their results are not datasets yet.

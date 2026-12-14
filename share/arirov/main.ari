@@ -38,8 +38,10 @@
 # Results. Each data tool runs as a -start job beside the frame, and its component puts each
 # finished result in an output dataset of its own (data.<tool>_out), from on_tick. The app takes
 # each new result from there into a new dataset, named for the tool and its input. A filter's
-# result is made the current volume, in place of its input. The Jobs window lists every tool's
-# progress, with Stop.
+# result is made the current volume, in place of its input. Tools > HLS Surface's result, the
+# level-set function of the current geometry's points (VolumeRover2's dialog), is a new volume too:
+# the `hls` node draws the last one as its isosurface, at the level its run found, in place of the
+# geometry it came from. The Jobs window lists every tool's progress, with Stop.
 #
 # Not here yet (AR1 part 2, the roadmap's §5.3): mesh_lab and fe_lab read a file of their own
 # (their window's File field), not a dataset, and start from a built-in placeholder, so the
@@ -50,8 +52,9 @@ meta:
   name: arirov
   description: "VolumeRover as an Ariadne application: open volumes, surfaces and contours, and run VolumeRover's tools on them"
   author: cvc
-  # data-new, data-close, the mesh encoder and python: optional: (transfix/libcvc#1755).
-  min_libcvc: 4.0.16
+  # data-new, data-close, the mesh encoder and python: optional: (transfix/libcvc#1755); the
+  # HLS Surface dialog and hls.surface-start (transfix/libcvc#1816).
+  min_libcvc: 4.0.17
   # Its icon, as the shell's Apps menu and Launcher show it (libcvc's
   # docs/roadmap/ARIADNE_SHELL.md 4.9).
   icons:
@@ -92,6 +95,7 @@ import:
   - cvc://components/volume/material_classes.ari
   - cvc://components/volume/volren_controls.ari
   - cvc://components/volume/volslice_controls.ari
+  - cvc://components/volume/hls_surface.ari
   - cvc://components/mesh/mesh_tools.ari
   - cvc://components/mesh/contour_tiler.ari
   - cvc://components/mesh/fe_controls.ari
@@ -116,7 +120,8 @@ state:
     current: { volume: "", geometry: "", contours: "" }   # the current dataset of each kind
     pick: { volume: "", geometry: "", contours: "" }      # the current ones' names (the combos)
     names: { volume: "", geometry: "", contours: "" }     # each kind's names, a line each
-    view: { render: 1 }            # the main view: the current volume, drawn
+    view: { render: 1, hls: 0 }    # the main view: the current volume, drawn; the HLS surface
+    hls: { slot: "" }              # the last HLS surface's dataset, the one the hls node draws
     status: "File > Open... reads a volume, a surface or contours."
     ui:
       open: 0                      # the file dialog shows while this is true
@@ -133,7 +138,7 @@ state:
     # The Jobs window's rows: each tool's job keys (job_keys: busy, stoppable, status, progress,
     # phase, pid) and, for a node's work, the request key that stops it.
     jobs:
-      count: 11
+      count: 12
       "0": { name: Filters, keys: volume_filters.job, request: "" }
       "1": { name: Material classes, keys: material_classes, request: "" }
       "2": { name: Tight Cocone, keys: tight_cocone, request: "" }
@@ -147,6 +152,7 @@ state:
       # The main view's raycast, while volren draws it (it fills in over a few frames; it is never
       # stopped, only started again when the view moves).
       "10": { name: Raycast, keys: graphics.root.children.render.children.volren.raycast, request: "" }
+      "11": { name: HLS Surface, keys: hls_surface, request: "" }
   # The filters put each result in their output dataset once its job ends (the component's Apply
   # when done box, which seeds this only once its window has drawn).
   volume_filters: { apply: 1 }
@@ -168,6 +174,7 @@ state:
     tight_cocone: { open: 0 }
     pocket_tunnel: { open: 0 }
     secondary_structures: { open: 0 }
+    hls_surface: { open: 0 }
     seeded_segmentation_panel: { open: 0 }
     tile_panel: { open: 0 }
     skeleton_panel: { open: 0 }
@@ -193,10 +200,12 @@ on_tick: |
   (tight-cocone-step "tight_cocone" "tc_out")
   (pocket-tunnel-step "pocket_tunnel" "pt_out")
   (secondary-structures-step "secondary_structures" "ss_out")
+  (hls-surface-step "hls_surface" "hls_out")
   (processes-step "processes")
   (state-inspector-step "state_inspector")
   (exec-console-step "exec_console")
   (arirov-tick)
+  (hls-surface-show "hls_surface" "hls")
 
 functions: |
   ; ---- the data browser's rows: app.sets.<i>.{slot, k, name, kind, shown} ----------------------
@@ -321,7 +330,9 @@ functions: |
           (arirov-make-current (arirov-field i "slot"))
           #f)))
   ; app.names.<kind>: the names of the datasets of each kind, a line each, for the combos' options
-  ; (the read lane that draws them has no functions of the document's, ARIADNE.md §6.6).
+  ; (the read lane that draws them has no functions of the document's, ARIADNE.md §6.6). While
+  ; none of a kind is current (an HLS surface's volume, made from a geometry), a blank line comes
+  ; first, so its combo shows none rather than its first name.
   (defun arirov-refresh-names ()
     (for kind (list "volume" "geometry" "contours")
       (set names "")
@@ -330,6 +341,9 @@ functions: |
             (set names (if (= names "") (arirov-field i "name")
                            (str-concat names "\n" (arirov-field i "name"))))
             #f))
+      (if (and (!= names "") (= (or (state-get (str-concat "app.current." kind)) "") ""))
+          (set names (str-concat "\n" names))
+          #f)
       (if (!= (or (state-get (str-concat "app.names." kind)) "") names)
           (state-set (str-concat "app.names." kind) names)
           #f)))
@@ -402,10 +416,13 @@ functions: |
           (if (= (state-get (str-concat "app.current." kind)) slot)
               (begin (arirov-clear-current kind) (arirov-adopt-first kind))
               #f)
+          (if (= (state-get "app.hls.slot") slot)
+              (begin (data-close "hls") (state-set "app.hls.slot" ""))
+              #f)
           (arirov-status (str-concat "Closed " name)))))
 
   ; ---- results ----------------------------------------------------------------------------------
-  (defun arirov-outs () (list "vf_out" "mc_out" "tc_out" "pt_out" "ss_out"))
+  (defun arirov-outs () (list "vf_out" "mc_out" "tc_out" "pt_out" "ss_out" "hls_out"))
   ; Each output the tools put in their output datasets: (out item kind label from), from the kind
   ; of input the tool took (the current one's name ends the label).
   (defun arirov-outputs ()
@@ -416,14 +433,17 @@ functions: |
           (list "pt_out" "pockets" "geometry" "pockets of" "geometry")
           (list "ss_out" "helices" "geometry" "helices of" "geometry")
           (list "ss_out" "sheets" "geometry" "sheets of" "geometry")
-          (list "ss_out" "skeleton" "geometry" "skeleton of" "geometry")))
+          (list "ss_out" "skeleton" "geometry" "skeleton of" "geometry")
+          (list "hls_out" "hls" "volume" "HLS surface of" "geometry")))
   ; OUT made again, empty (the last one, and what it held, gone), its rev the one taken.
   (defun arirov-fresh-out (out)
     (data-close out)
     (data-new out)
     (state-set (str-concat "app.seen." out) (state-get (str-concat "data." out ".rev"))))
   ; V, a tool's result of KIND, as a new dataset named LABEL and the input's name. A filtered
-  ; volume is made current, in place of its input, which the main view then hides.
+  ; volume is made current, in place of its input, which the main view then hides. An HLS surface's
+  ; volume goes in data.hls too, which the hls node draws as its isosurface, in place of the
+  ; geometry it came from, which the main view then hides.
   (defun arirov-add-result (kind label from v)
     (set input (state-get (str-concat "app.current." from)))
     (set name (if (= (or input "") "") label (str-concat label " " (arirov-name input))))
@@ -439,6 +459,15 @@ functions: |
               (state-set (str-concat (arirov-row (arirov-row-of input)) ".shown") "0")
               #f)
           (arirov-make-current slot))
+        #f)
+    (if (= label "HLS surface of")
+        (begin
+          (if (!= (or input "") "")
+              (state-set (str-concat (arirov-row (arirov-row-of input)) ".shown") "0")
+              #f)
+          (if (state-exists "data.hls") #f (data-new "hls"))
+          (data-put "hls" "volume" v)
+          (state-set "app.hls.slot" slot))
         #f)
     (arirov-status (str-concat "New dataset: " (arirov-name slot)))
     slot)
@@ -503,6 +532,9 @@ functions: |
     (set cur (state-get "app.current.volume"))
     (set show (if (= (or cur "") "") "0" (arirov-field (arirov-row-of cur) "shown")))
     (if (!= (state-get "app.view.render") show) (state-set "app.view.render" show) #f)
+    (set hls (or (state-get "app.hls.slot") ""))
+    (set show (if (= hls "") "0" (arirov-field (arirov-row-of hls) "shown")))
+    (if (!= (state-get "app.view.hls") show) (state-set "app.view.hls" show) #f)
     (arirov-refresh-names)
     (arirov-outputs-refresh))
 
@@ -584,6 +616,8 @@ menubar:
       - separator
       - menu_item: Tight Cocone
         bind: tree.tight_cocone.open
+      - menu_item: HLS Surface
+        bind: tree.hls_surface.open
       - menu_item: Pockets and tunnels
         bind: tree.pocket_tunnel.open
       - menu_item: Secondary structures
@@ -675,7 +709,7 @@ windows:
         cells:
           - checkbox: ""
             bind: app.sets.{i}.shown
-            tooltip: "draw it in the main view (a volume: when it is the current one)"
+            tooltip: "draw it in the main view (a volume: when it is the current one; the last HLS surface: its isosurface)"
           - text: ""
             bind: app.sets.{i}.name
           - text: ""
@@ -823,6 +857,12 @@ windows:
     args: { source: geometry, item: geometry, result: tc_out, job: tight_cocone, title: Tight Cocone, id: tight_cocone }
     pos: [440, 60]
     closable: true
+  # VolumeRover2's Tools > HLS Surface: the current geometry's points (a mesh's vertices).
+  - include: hls_surface
+    args: { source: geometry, item: geometry, result: hls_out, job: hls_surface, title: HLS Surface, id: hls_surface }
+    pos: [440, 60]
+    size: [370, 600]
+    closable: true
   - include: pocket_tunnel
     args: { source: geometry, item: geometry, result: pt_out, job: pocket_tunnel, title: Pockets and tunnels, id: pocket_tunnel }
     pos: [440, 60]
@@ -948,6 +988,22 @@ scene:
       source: { data: "d{i}", item: geometry }
       visible: app.slot.{i}.shown
       tags: [datasets]
+    # The last HLS surface (Tools > HLS Surface): its volume's isosurface (data.hls), at the level
+    # its run found (hls-surface-show moves it there; 0.5 until the first run), drawn while its
+    # dataset is shown. The field is normalised, not a distance in the scene's units, so no
+    # distance_field (no ambient occlusion).
+    - node: hls
+      type: volren
+      source: { data: hls, item: volume }
+      visible: app.view.hls
+      tags: [datasets]
+      volren:
+        ambient: 0.3
+        steps: 384
+        isosurfaces:
+          - { value: 0.5, color: [0.84, 0.78, 0.70], opacity: 1.0, shininess: 40 }
+        lights:
+          - { color: [1.0, 1.0, 1.0], direction: [-0.35, -0.55, 0.75] }   # towards the light
     # volume_grid's node: its planes are its views' (the Volume grid window), not the main view's.
     - node: grid
       type: volume_grid
@@ -975,3 +1031,45 @@ scene:
   lights:
     - rig: three_point
       key: { intensity: 1.6, azimuth: -38, elevation: 52 }
+
+# arigl test (libcvc's docs/ARIADNE.md §13), run by tests/arirov/run.sh where there is a display:
+# each tool's scripted run on data the test makes, so no file is read. A test is an action, capped
+# at 5000 steps, so each wait checks one key a pass and sleeps half a second.
+tests:
+  # Tools > HLS Surface on the built-in bunny's vertices: the run ends, its volume is a new dataset
+  # named for it, the bunny is hidden, and the main view draws the surface at the run's level.
+  hls_surface: |
+    (set k (arirov-new-slot))
+    (set bunny (str-concat "d" k))
+    (data-generate bunny "mesh"
+                   "{\"mesh\": \"stanford.bunny\", \"triangles\": 1500, \"fit\": {\"height\": 60}}")
+    (arirov-add-row k "bunny" "" "1")
+    (while (!= (state-get "app.current.geometry") bunny) (sleep 0.5))
+    (state-set "tree.hls_surface.open" 1)
+    (hls-surface-seed "hls_surface")
+    (state-set "hls_surface.params.edge_length" "3")
+    (state-set "hls_surface.params.max_dim" "48")
+    (hls-surface-run "hls_surface" "geometry" "geometry")
+    (while (not (or (string.starts-with (or (state-get "hls_surface.status") "") "done")
+                    (string.starts-with (or (state-get "hls_surface.status") "") "failed")))
+      (sleep 0.5))
+    (assert (string.starts-with (state-get "hls_surface.status") "done")
+            (state-get "hls_surface.status"))
+    (while (= (or (state-get "app.hls.slot") "") "") (sleep 0.5))
+    (set slot (state-get "app.hls.slot"))
+    (assert (= (arirov-name slot) "HLS surface of bunny") (arirov-name slot))
+    (assert (= (arirov-kind slot) "volume") (arirov-kind slot))
+    (assert (= (arirov-field (arirov-row-of bunny) "shown") "0") "the bunny is hidden")
+    (assert (= (state-get "app.current.volume") "") "the HLS surface is not the current volume")
+    (while (!= (state-get "app.view.hls") "1") (sleep 0.5))
+    (assert (= (state-get "hls_surface.info.source") "points")
+            (state-get "hls_surface.info.source"))
+    (set node "graphics.root.children.hls")
+    (set mark (str-concat "hls_surface.shown." (string.replace node "." "_")))
+    (while (!= (state-get mark) (state-get "hls_surface.stored")) (sleep 0.5))
+    (set m (json-parse (state-get (str-concat node ".transfer_function"))))
+    (set d (get-attr m "domain"))
+    (set at (get-attr (nth (get-attr m "isocontours") 0) "at"))
+    (set level (+ (nth d 0) (* at (- (nth d 1) (nth d 0)))))
+    (set iso (float (state-get "hls_surface.info.isovalue")))
+    (assert (< (math.abs (- level iso)) 1e-6) (str-concat "the surface at " (str level)))

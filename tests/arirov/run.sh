@@ -24,9 +24,11 @@
 #  6. snapshot --png: the main window against tests/arirov/golden/arirov.png, or the machine's own
 #     arirov-$(uname -m).png where there is one (png_compare.py, libcvc's tolerance), where there is
 #     a display (Xvfb in CI).
+#  7. test: main.ari's tests: block (arigl test, libcvc's docs/ARIADNE.md §13), where there is a
+#     display: each a tool's scripted run on data the test makes (Tools > HLS Surface on the
+#     built-in bunny).
 #
-# Not here yet (libcvc's apps roadmap §5.3, AR1 part 2): the scripted run of each tool on a
-# fixture, which needs a host test command (`arigl test`, transfix/libcvc#1801).
+# Not here yet (libcvc's apps roadmap §5.3, AR1 part 2): the scripted run of the other tools.
 #
 # Outputs (snapshots, logs) go to $ARIROV_TEST_OUT, else a temporary directory, and are kept.
 set -uo pipefail
@@ -171,7 +173,7 @@ fi
 
 # A host too old to load arirov: 3-6 can't run on it.
 if [ -n "$skip_host" ]; then
-  for t in "check" "snapshot --terminal" "Python in the host" "snapshot --png"; do
+  for t in "check" "snapshot --terminal" "Python in the host" "snapshot --png" "test"; do
     skip "$t: $skip_host"
   done
   summary
@@ -290,6 +292,18 @@ if [ -n "$display" ]; then
   fi
 else
   skip "snapshot --png: no display (ARIROV_TEST_PNG=1 tries offscreen anyway)"
+fi
+
+# --- 7. test: the tools' scripted runs ------------------------------------------------------------
+# arigl test runs main.ari offscreen with its scene realized, so it needs a GL context, as
+# snapshot --png does.
+if [ -n "$display" ]; then
+  "$ARIGL" test --timeout 300 "$main" >"$out/test.txt" 2>&1
+  echo "exit $?" >>"$out/test.txt"
+  check "$host test: main.ari's tests (Tools > HLS Surface)" "$out/test.txt" \
+    "1 document, 0 failed" "exit 0"
+else
+  skip "test: no display (ARIROV_TEST_PNG=1 tries offscreen anyway)"
 fi
 
 summary
