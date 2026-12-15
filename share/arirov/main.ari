@@ -24,14 +24,16 @@
 #
 # The current volume. Every volume tool takes it as its input: data.volume is a dataset of the app's
 # own whose volume is the current one's (data-put of that very volume: no copy). The main view's
-# raycast (the `render` node), volume_grid's node, the filters and the material classes all view
+# volume (the `render` node), volume_grid's node, the filters and the material classes all view
 # data.volume, so making another volume current in the data browser moves them all to it
 # (VolumeRover2's View > Select Current Volume; transfix/libcvc#1443's Source combo is the same
 # pattern inside volume_grid). data.geometry does the same for the surface tools (Tight Cocone,
 # pockets and tunnels, secondary structures), and data.contours for the contour tiler's node.
 #
-# The main view shows the current volume, raycast, and each shown geometry (a node per slot,
-# set_<k>, repeat: app.next), with the lab nodes the Meshing and Skeleton windows drive.
+# The main view shows the current volume and each shown geometry (a node per slot, set_<k>,
+# repeat: app.next), with the lab nodes the Meshing and Skeleton windows drive. The volume is drawn
+# by the renderer View > Volume rendering picks: VTK's GPU ray caster (the default), libcvc's
+# raycaster (volren) or view-aligned texture slices (volslice).
 #
 # Results. Each data tool runs as a -start job beside the frame, and its component puts each
 # finished result in an output dataset of its own (data.<tool>_out), from on_tick. The app takes
@@ -92,6 +94,7 @@ import:
   - cvc://components/volume/volume_filters.ari
   - cvc://components/volume/material_classes.ari
   - cvc://components/volume/volren_controls.ari
+  - cvc://components/volume/volslice_controls.ari
   - cvc://components/volume/hls_surface.ari
   - cvc://components/mesh/mesh_tools.ari
   - cvc://components/mesh/contour_tiler.ari
@@ -117,7 +120,7 @@ state:
     current: { volume: "", geometry: "", contours: "" }   # the current dataset of each kind
     pick: { volume: "", geometry: "", contours: "" }      # the current ones' names (the combos)
     names: { volume: "", geometry: "", contours: "" }     # each kind's names, a line each
-    view: { render: 1, hls: 0 }    # the main view: the current volume, raycast; the HLS surface
+    view: { render: 1, hls: 0 }    # the main view: the current volume, drawn; the HLS surface
     hls: { slot: "" }              # the last HLS surface's dataset, the one the hls node draws
     status: "File > Open... reads a volume, a surface or contours."
     ui:
@@ -135,7 +138,7 @@ state:
     # The Jobs window's rows: each tool's job keys (job_keys: busy, stoppable, status, progress,
     # phase, pid) and, for a node's work, the request key that stops it.
     jobs:
-      count: 11
+      count: 12
       "0": { name: Filters, keys: volume_filters.job, request: "" }
       "1": { name: Material classes, keys: material_classes, request: "" }
       "2": { name: Tight Cocone, keys: tight_cocone, request: "" }
@@ -146,7 +149,10 @@ state:
       "7": { name: Skeleton, keys: graphics.root.children.mesh.mesh_ops.skeleton, request: graphics.root.children.mesh.mesh_ops.request }
       "8": { name: LBIE mesh, keys: graphics.root.children.domain.fe, request: graphics.root.children.domain.fe.request }
       "9": { name: Contour tiler, keys: graphics.root.children.contours.tiler, request: graphics.root.children.contours.tiler.request }
-      "10": { name: HLS Surface, keys: hls_surface, request: "" }
+      # The main view's raycast, while volren draws it (it fills in over a few frames; it is never
+      # stopped, only started again when the view moves).
+      "10": { name: Raycast, keys: graphics.root.children.render.children.volren.raycast, request: "" }
+      "11": { name: HLS Surface, keys: hls_surface, request: "" }
   # The filters put each result in their output dataset once its job ends (the component's Apply
   # when done box, which seeds this only once its window has drawn).
   volume_filters: { apply: 1 }
@@ -157,7 +163,9 @@ state:
     volume_filters: { open: 0 }
     material_classes: { open: 0 }
     transfer_function: { open: 0 }
+    volume_rendering: { open: 0 }
     volren_controls: { open: 0 }
+    volslice_controls: { open: 0 }
     viewer_settings: { open: 0 }
     camera_controls: { open: 0 }
     mesh_tools: { open: 0 }
@@ -578,8 +586,8 @@ menubar:
       - separator
       - menu_item: Transfer function
         bind: tree.transfer_function.open
-      - menu_item: Raycast settings
-        bind: tree.volren_controls.open
+      - menu_item: Volume rendering
+        bind: tree.volume_rendering.open
       - menu_item: Viewer settings
         bind: tree.viewer_settings.open
       - menu_item: Camera
@@ -798,9 +806,50 @@ windows:
     args: { node: render, title: Transfer function, id: transfer_function }
     pos: [440, 420]
     closable: true
-  - include: volren_controls
-    args: { node: render, title: Raycast settings, id: volren_controls }
+  # What draws the current volume in the main view. The render node is a volume_render (libcvc's
+  # docs/ARIADNE.md §5.4): its renderer key swaps VTK's GPU ray caster, libcvc's raycaster (volren)
+  # and texture slices (volslice) while it runs, each keeping its own settings under
+  # render.children.<kind>, and the one transfer function drives whichever draws.
+  - window: Volume rendering
+    id: volume_rendering
     pos: [440, 420]
+    size: [400, 330]
+    closable: true
+    children:
+      - radio: Renderer
+        bind: graphics.root.children.render.renderer
+        options: ["VTK: GPU ray casting", "volren: libcvc's raycaster", "volslice: texture slices"]
+        values: [vtk, volren, volslice]
+        tooltip: "what draws the current volume. VTK ray casts on the GPU, the fastest; volren on the CPU, filling in over a few frames; volslice draws texture slices on the GPU"
+      - text: Status
+        bind: graphics.root.children.render.status
+      - separator
+      - group: VTK settings
+        visible_when: (= (state-get "graphics.root.children.render.renderer") "vtk")
+        children:
+          - checkbox: Shading
+            bind: graphics.root.children.render.children.vtk.shading
+          - slider_float: Sample distance
+            bind: graphics.root.children.render.children.vtk.sample_distance
+            lo: 0.1
+            hi: 4.0
+            tooltip: "the distance between samples along a ray, in the volume's units: larger is faster and coarser"
+          - checkbox: Coarser while the view moves
+            bind: graphics.root.children.render.children.vtk.auto_adjust_sample_distances
+            tooltip: "VTK lengthens the sample distance while the camera moves, to keep the frame rate"
+      - button: Raycast settings...
+        visible_when: (= (state-get "graphics.root.children.render.renderer") "volren")
+        on: (state-set "tree.volren_controls.open" 1)
+      - button: Slice settings...
+        visible_when: (= (state-get "graphics.root.children.render.renderer") "volslice")
+        on: (state-set "tree.volslice_controls.open" 1)
+  - include: volren_controls
+    args: { node: render.children.volren, title: Raycast settings, id: volren_controls }
+    pos: [850, 420]
+    closable: true
+  - include: volslice_controls
+    args: { node: render.children.volslice, title: Slice settings, id: volslice_controls }
+    pos: [850, 420]
     closable: true
 
   # ---- geometry -------------------------------------------------------------------------------------
@@ -920,17 +969,16 @@ windows:
         on: (state-set "tree.about.open" 0)
 
 scene:
-  main_view: { hide: [grid] }        # the grid's planes are its window's; the main view raycasts
+  main_view: { hide: [grid] }        # the grid's planes are its window's, not the main view's
   nodes:
-    # The current volume, raycast (data.volume, which the data browser points at the current one).
+    # The current volume (data.volume, which the data browser points at the current one), drawn by
+    # the renderer View > Volume rendering picks (render.renderer): VTK's GPU ray caster by default,
+    # which costs the page's one thread least; volren and volslice on the user's word.
     - node: render
-      type: volren
+      type: volume_render
       source: { data: volume }
-      volren:
-        transfer_function: { preset: default }   # volrover3's first, over the volume's range
-        ambient: 0.35
-        lights:
-          - { color: [1.0, 1.0, 1.0], direction: [-0.4, -0.3, -0.85] }
+      renderer: vtk
+      transfer_function: { preset: default }   # volrover3's first, over the volume's range
       visible: app.view.render
       tags: [render]
     # Each geometry dataset, a node per slot, drawn while its row is shown. A slot that holds no
