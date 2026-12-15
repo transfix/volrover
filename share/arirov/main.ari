@@ -35,6 +35,14 @@
 # by the renderer View > Volume rendering picks: VTK's GPU ray caster (the default), libcvc's
 # raycaster (volren) or view-aligned texture slices (volslice).
 #
+# One transfer function. The main view's volume and the Volume grid (its planes and its 3D view)
+# draw the current volume through one model, the render node's (render.transfer_function): the
+# grid's node follows it (transfer_function: { follow: render }), so View > Transfer function edits
+# both, the Volume grid's Transfer function tab opens that window, and every editor on the model
+# shows the others' edits. Its opacity starts fitted to the volume's histogram (fit_opacity): the
+# background clear, then a cubed ramp, so a CT shows its bone inside a faint shell of soft tissue
+# rather than a block; it is fitted again for each new current volume until someone edits it.
+#
 # Results. Each data tool runs as a -start job beside the frame, and its component puts each
 # finished result in an output dataset of its own (data.<tool>_out), from on_tick. The app takes
 # each new result from there into a new dataset, named for the tool and its input. A filter's
@@ -53,8 +61,9 @@ meta:
   description: "VolumeRover as an Ariadne application: open volumes, surfaces and contours, and run VolumeRover's tools on them"
   author: cvc
   # data-new, data-close, the mesh encoder and python: optional: (transfix/libcvc#1755); the
-  # HLS Surface dialog and hls.surface-start (transfix/libcvc#1816).
-  min_libcvc: 4.0.17
+  # HLS Surface dialog and hls.surface-start (transfix/libcvc#1816); the shared, fitted transfer
+  # function (follow:, fit_opacity:, volume_grid's tf_window: transfix/libcvc#1899).
+  min_libcvc: 4.0.19
   # Its icon, as the shell's Apps menu and Launcher show it (libcvc's
   # docs/roadmap/ARIADNE_SHELL.md 4.9).
   icons:
@@ -781,8 +790,9 @@ windows:
         bind: app.status
 
   # ---- volumes --------------------------------------------------------------------------------------
+  # Its Transfer function tab opens the Transfer function window: the grid draws that model.
   - include: volume_grid
-    args: { node: grid, title: Volume grid, id: volume_grid, view_size: 300 }
+    args: { node: grid, title: Volume grid, id: volume_grid, view_size: 300, tf_window: transfer_function }
     pos: [440, 30]
     closable: true
   - include: volume_grid_segmentation
@@ -978,7 +988,8 @@ scene:
       type: volume_render
       source: { data: volume }
       renderer: vtk
-      transfer_function: { preset: default }   # volrover3's first, over the volume's range
+      # volrover3's first colours over the volume's range, the opacity fitted to its histogram.
+      transfer_function: { preset: default, fit_opacity: true }
       visible: app.view.render
       tags: [render]
     # Each geometry dataset, a node per slot, drawn while its row is shown. A slot that holds no
@@ -1005,9 +1016,11 @@ scene:
         lights:
           - { color: [1.0, 1.0, 1.0], direction: [-0.35, -0.55, 0.75] }   # towards the light
     # volume_grid's node: its planes are its views' (the Volume grid window), not the main view's.
+    # It draws them, and its 3D view's volume, through the render node's transfer function.
     - node: grid
       type: volume_grid
       source: { data: volume }
+      transfer_function: { follow: render }
       tags: [grid]
     # The lab nodes the Skeleton and mesh tools and the LBIE windows drive. In this first part each
     # reads a file of its own (its window's File field, then Load); until one does it holds a
