@@ -1,0 +1,16 @@
+# The .ari code base arirov measures: which documents count toward its document coverage figure
+# (the ari-coverage job in .github/workflows/arirov.yml, libcvc's reusable ari-coverage.yml). The
+# format is libcvc's tools/ari_coverage/code_base.txt:
+#
+#   gate    <area> <glob>   the area's files count toward the gated figure
+#   report  <area> <glob>   the area's files are reported, not gated
+#   exclude <glob>          no area takes these
+#
+# Globs are relative to the repository root: `**` is any number of directories, `*` and `?`
+# match within a name. A file goes to the first area that matches it, unless an exclude does.
+
+# arirov: its main window and whatever documents share/arirov grows.
+gate    arirov  share/arirov/**/*.ari
+
+# Test documents are test code.
+exclude tests/**
