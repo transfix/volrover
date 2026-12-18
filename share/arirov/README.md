@@ -12,15 +12,16 @@ It lives here, beside the legacy VolumeRover2 and volrover3 it replaces, until i
 (libcvc's [apps roadmap](https://github.com/transfix/libcvc/blob/master/docs/roadmap/VOLROVER-TEXMOL-APPS-ROADMAP.md),
 §5 and §9 item 2). It is built the way [nicotina](https://github.com/cy-pca/nicotina) is.
 
-> **Status: AR1 part 1.** It needs libcvc 4.0.19 or newer (`meta.min_libcvc`): `data-new`,
+> **Status: AR1 part 1.** It needs libcvc 4.0.20 or newer (`meta.min_libcvc`): `data-new`,
 > `data-close`, the mesh encoder and optional `python:` blocks came in transfix/libcvc#1755, the
 > HLS Surface dialog in transfix/libcvc#1816, and the shared, fitted transfer function
-> (`follow:`, `fit_opacity:`, volume_grid's `tf_window`) in transfix/libcvc#1899.
+> (`follow:`, `fit_opacity:`, volume_grid's `tf_window`) in transfix/libcvc#1899, with the
+> fitted opacity's table sized for VTK in transfix/libcvc#1928.
 
 ## Running it
 
 ```bash
-cvcpkg install ariglx                # libcvc 4.0.19 or newer
+cvcpkg install ariglx                # libcvc 4.0.20 or newer
 bin/arirov                           # a window: ariglx run share/arirov/main.ari
 bin/arirov -- vh4.rawiv head.off     # with datasets open (files, or https:// with --net-allow)
 bin/arirov --no-python               # the stock arigl: no Python console, extensions or programs

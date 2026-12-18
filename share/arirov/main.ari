@@ -62,8 +62,10 @@ meta:
   author: cvc
   # data-new, data-close, the mesh encoder and python: optional: (transfix/libcvc#1755); the
   # HLS Surface dialog and hls.surface-start (transfix/libcvc#1816); the shared, fitted transfer
-  # function (follow:, fit_opacity:, volume_grid's tf_window: transfix/libcvc#1899).
-  min_libcvc: 4.0.19
+  # function (follow:, fit_opacity:, volume_grid's tf_window: transfix/libcvc#1899), and its
+  # opacity table sized for VTK (transfix/libcvc#1928: on 4.0.19 the fitted opacity asked VTK for
+  # a 65536-texel table, and it warned that the mapping may be wrong).
+  min_libcvc: 4.0.20
   # Its icon, as the shell's Apps menu and Launcher show it (libcvc's
   # docs/roadmap/ARIADNE_SHELL.md 4.9).
   icons:
