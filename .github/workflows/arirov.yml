@@ -87,8 +87,9 @@ jobs:
           if-no-files-found: ignore
 
   # arirov's document coverage over its tests (libcvc's reusable workflow, transfix/libcvc ACV-9):
-  # the report, its pages (artifact ari-coverage-html), the job summary and Codecov flag
-  # ariadne-dsl. Report-only (no `min:`) for now. While the newest ariglx is too old for main.ari,
+  # the per-file text report (ari-coverage.txt, in the log), the lcov and genhtml's pages (artifact
+  # ari-coverage-html) and the job summary. Report-only (no `min:`) for now. While the newest
+  # ariglx is too old for main.ari,
   # run.sh skips the host tests and writes no shard; allow-no-shards makes that a warning.
   ari-coverage:
     needs: tests
@@ -99,4 +100,3 @@ jobs:
       title: arirov document coverage
       allow-no-shards: true
       libcvc-ref: ci/acv9-ari-coverage-workflow
-    secrets: inherit
