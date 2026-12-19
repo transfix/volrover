@@ -12,14 +12,16 @@ It lives here, beside the legacy VolumeRover2 and volrover3 it replaces, until i
 (libcvc's [apps roadmap](https://github.com/transfix/libcvc/blob/master/docs/roadmap/VOLROVER-TEXMOL-APPS-ROADMAP.md),
 §5 and §9 item 2). It is built the way [nicotina](https://github.com/cy-pca/nicotina) is.
 
-> **Status: AR1 part 1.** It needs libcvc 4.0.17 or newer (`meta.min_libcvc`): `data-new`,
-> `data-close`, the mesh encoder and optional `python:` blocks came in transfix/libcvc#1755, and
-> the HLS Surface dialog in transfix/libcvc#1816.
+> **Status: AR1 part 1.** It needs libcvc 4.0.20 or newer (`meta.min_libcvc`): `data-new`,
+> `data-close`, the mesh encoder and optional `python:` blocks came in transfix/libcvc#1755, the
+> HLS Surface dialog in transfix/libcvc#1816, and the shared, fitted transfer function
+> (`follow:`, `fit_opacity:`, volume_grid's `tf_window`) in transfix/libcvc#1899, with the
+> fitted opacity's table sized for VTK in transfix/libcvc#1928.
 
 ## Running it
 
 ```bash
-cvcpkg install ariglx                # libcvc 4.0.17 or newer
+cvcpkg install ariglx                # libcvc 4.0.20 or newer
 bin/arirov                           # a window: ariglx run share/arirov/main.ari
 bin/arirov -- vh4.rawiv head.off     # with datasets open (files, or https:// with --net-allow)
 bin/arirov --no-python               # the stock arigl: no Python console, extensions or programs
@@ -104,6 +106,13 @@ key, shown), `arirov.open_dataset(uri)`, `arirov.status(text)`, `arirov.loaded` 
   material classes all follow the data browser's choice: VolumeRover2's View > Select Current
   Volume. `data.geometry` does the same for the surface tools and `data.contours` for the contour
   tiler.
+- **One transfer function.** The main view's volume and the volume grid's planes and 3D view draw
+  the current volume through one model, the main view's: the grid's node follows it
+  (`transfer_function: { follow: render }`), View > Transfer function edits it, the volume grid's
+  Transfer function tab opens that window, and every editor on it shows the others' edits. Its
+  opacity starts fitted to the volume's histogram (`fit_opacity`): the background clear, then a
+  cubed ramp, so a CT shows bone inside a faint shell of soft tissue. Each new current volume is
+  fitted again until someone edits the transfer function.
 - **Tools.** Each window is `include:`d from libcvc's collections: `volume/` (the volume grid,
   the filters, the material classes, the transfer function, the HLS surface), `mesh/` (Tight
   Cocone, pockets and tunnels, secondary structures, the skeleton and mesh tools, the contour
