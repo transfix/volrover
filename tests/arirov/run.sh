@@ -28,6 +28,11 @@
 #     display: each a tool's scripted run on data the test makes (Tools > HLS Surface on the
 #     built-in bunny).
 #
+#  8. The shared-scene server (share/arirov/server, libcvc's docs/roadmap/ARIROV_SHARED_SCENE.md),
+#     with arisrvx ($ARISRVX; ci/arirov/install-hosts.sh installs it): its tests under arisrvx's
+#     Python, arisrvx check, and, where there is a display, end to end: the server on loopback
+#     ports and the host's test runner in its room as a client, with a fixed device key.
+#
 # Not here yet (libcvc's apps roadmap §5.3, AR1 part 2): the scripted run of the other tools.
 #
 # Outputs (snapshots, logs) go to $ARIROV_TEST_OUT, else a temporary directory, and are kept.
@@ -304,6 +309,56 @@ if [ -n "$display" ]; then
     "1 document, 0 failed" "exit 0"
 else
   skip "test: no display (ARIROV_TEST_PNG=1 tries offscreen anyway)"
+fi
+
+# --- 8. the shared-scene server ------------------------------------------------------------------
+srv=$share/server
+ARISRVX=${ARISRVX:-$(command -v arisrvx || true)}
+if [ -z "$ARISRVX" ] || [ ! -x "$ARISRVX" ]; then
+  skip "server: no arisrvx (ci/arirov/install-hosts.sh installs it; or set ARISRVX)"
+else
+  # Its tests: the service under pycvc's ServerHarness, its HTTP app, the S3 store against a fake
+  # bucket, and SigV4 against AWS's published examples.
+  (cd "$srv" && "$ARISRVX" python -m pytest -q -p no:cacheprovider tests) \
+    >"$out/server-pytest.txt" 2>&1
+  echo "exit $?" >>"$out/server-pytest.txt"
+  check "server: its tests under arisrvx's Python" "$out/server-pytest.txt" " passed" "exit 0"
+  check_not "server: none of its tests failed or was skipped" "$out/server-pytest.txt" \
+    " failed" " skipped" " error"
+
+  port=${ARIROV_TEST_PORT:-17710}
+  http=127.0.0.1:$((port + 3))
+  relay=(--bind-writes on --room arirov --state-listen "127.0.0.1:$port"
+    --media-listen "127.0.0.1:$((port + 1))" --ws-listen "127.0.0.1:$((port + 2))")
+  mkdir -p "$work/srv"
+  (cd "$srv" && ARIROV_DATA_DIR="$work/srv-check" ARIROV_HTTP_LISTEN=$http \
+    "$ARISRVX" check main.py --doc server.ari "${relay[@]}") >"$out/server-check.txt" 2>&1
+  echo "exit $?" >>"$out/server-check.txt"
+  check "server: arisrvx check main.py with server.ari" "$out/server-check.txt" "main.py: ok" \
+    "rov_upload_begin" "exit 0"
+
+  # The client is the host's own test runner, which needs a GL context, as 6 and 7 do.
+  if [ -z "$display" ]; then
+    skip "server: end to end: no display (ARIROV_TEST_PNG=1 tries offscreen anyway)"
+  else
+    (cd "$srv" && ARIROV_DATA_DIR="$work/srv/data" ARIROV_HTTP_LISTEN=$http \
+      ARIROV_PUBLIC_URL=http://$http exec "$ARISRVX" --python main.py --doc server.ari \
+      "${relay[@]}" --device-pins "$work/srv/pins") >"$out/server.log" 2>&1 &
+    served=$!
+    for _ in $(seq 1 150); do
+      grep -q 'relay up' "$out/server.log" 2>/dev/null && break
+      sleep 0.2
+    done
+    # A test key, so the relay verifies this client's device: it is a guest, g and its tag.
+    CVC_DEVICE_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+      "$ARIGL" test --timeout 120 --relay "grpc://127.0.0.1:$port" --relay-room arirov \
+      --net-allow "http://$http" "$srv/tests/e2e_client.ari" >"$out/server-e2e.txt" 2>&1
+    echo "exit $?" >>"$out/server-e2e.txt"
+    kill "$served" 2>/dev/null
+    wait "$served" 2>/dev/null
+    check "$host test: end to end, a guest pushes and pulls a dataset and sets the shared view" \
+      "$out/server-e2e.txt" "1 document, 0 failed" "exit 0"
+  fi
 fi
 
 summary

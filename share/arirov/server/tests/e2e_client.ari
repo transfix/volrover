@@ -1,0 +1,59 @@
+# The client for arirov's server, end to end: `ari test --relay grpc://127.0.0.1:PORT
+# --relay-room arirov --net-allow http://127.0.0.1:HTTP e2e_client.ari` joins arisrvx running
+# ../main.py beside ../server.ari (tests/arirov/run.sh starts both). With CVC_DEVICE_KEY set, the
+# relay verifies this client's device, so it is a guest: g and its device tag.
+meta: { name: arirov's server end to end, min_libcvc: 4.0.20 }
+relay:
+  subscribe: [rov]
+tests:
+  the_room_is_sent_rov: |
+    (while (not (= (state-get "rov.status") "up")) (sleep 0.05))
+    (assert (= (state-get "rov.server.store") "local") (state-get "rov.server.store"))
+  a_verified_device_is_a_contributing_guest: |
+    (let ((me (room-call "rov_whoami")))
+      (assert (= (get-attr me "verified") #t) me)
+      (assert (string.starts-with (get-attr me "guest") "g") me)
+      (assert (= (get-attr me "role") "contributor") me))
+  push_then_pull_a_dataset: |
+    ; One dict argument is the function's keyword arguments. The body is 10 bytes of JSON, which
+    ; the server stores without reading; json-parse checks what comes back.
+    (let ((tk (room-call "rov_upload_begin" (dict "name" "e2e.rawiv" "size" 10))))
+      (let ((r (http-request "PATCH" (get-attr tk "url")
+                 (dict "body" "{\"e2e\":23}"
+                       "headers" (dict "X-Arirov-Ticket" (get-attr tk "ticket")
+                                       "Upload-Offset" "0")))))
+        (assert (= (get-attr r "status") 200) r)
+        (let ((done (json-parse (get-attr r "body"))))
+          (assert (= (get-attr done "done") #t) done)
+          (state-set "e2e.id" (get-attr done "id")))))
+    (let ((id (state-get "e2e.id")))
+      (while (not (= (state-get (str-concat "rov.datasets." id ".name")) "e2e.rawiv"))
+        (sleep 0.05))
+      (let ((got (http-get (state-get (str-concat "rov.datasets." id ".url")))))
+        (assert (= (get-attr got "status") 200) got)
+        (assert (= (get-attr (json-parse (get-attr got "body")) "e2e") 23) got)))
+  a_wrong_ticket_is_refused: |
+    (let ((tk (room-call "rov_upload_begin" (dict "name" "x.off" "size" 3))))
+      (let ((r (http-request "PATCH" (get-attr tk "url")
+                 (dict "body" "abc"
+                       "headers" (dict "X-Arirov-Ticket" "not-it" "Upload-Offset" "0")))))
+        (assert (= (get-attr r "status") 403) r))
+      (assert (= (room-call "rov_upload_cancel" (dict "upload" (get-attr tk "upload"))) #t)))
+  the_caps_and_names_are_kept: |
+    (assert (= (try (begin (room-call "rov_upload_begin" (dict "name" "notes.txt" "size" 3))
+                           "no error")
+                    (catch (RuntimeError e) (get-attr e "code")))
+               "bad_request"))
+    ; forbidden arrives as a PermissionError, any other code as a RuntimeError.
+    (assert (= (try (begin (room-call "rov_role_set" (dict "guest" "g0123456789abcdef"
+                                                           "role" "viewer"))
+                           "no error")
+                    (catch (PermissionError e) (get-attr e "code")))
+               "forbidden"))
+  the_shared_view: |
+    (let ((rev (room-call "rov_view_set" (dict "field" "slice_z" "value" 0.25))))
+      (while (not (= (state-get "rov.view.rev") (str rev))) (sleep 0.05))
+      (assert (= (float (state-get "rov.view.slice_z")) 0.25) (state-get "rov.view.slice_z")))
+    (let ((m (room-call "rov_mark_add" (dict "x" 1 "y" 2 "z" 3 "label" "e2e"))))
+      (while (not (= (state-get (str-concat "rov.view.marks." m ".label")) "e2e")) (sleep 0.05))
+      (assert (= (room-call "rov_mark_remove" (dict "id" m)) #t)))

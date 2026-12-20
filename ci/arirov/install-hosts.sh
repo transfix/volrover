@@ -9,6 +9,8 @@
 #
 #   ROOT/deps   a cvcpkg prefix with ariglx and its runtime closure (libcvc and its component
 #               library, cvcGL, vtk, ImGui, SDL3, CPython), and Xvfb and Mesa beside vtk's libglvnd
+#   ROOT/srv    a cvcpkg prefix with arisrvx and the Python packages arirov's server runs on
+#               (ARISRVX)
 #
 # When the newest ariglx's libcvc is older than share/arirov/main.ari's meta.min_libcvc, that host
 # can't load arirov. Then it says so (a warning and the job summary), sets ARIROV_SKIP_HOST_TESTS
@@ -28,6 +30,14 @@ deps=$root/deps
 cvcpkg install ariglx --prefix "$deps" --config release --link shared --no-fallback-to-source
 lock=$deps/share/libcvc-deps/lockfile.yaml
 sed -n '/^- name: \(ariglx\|libcvc\|python312\)$/{p;n;p;}' "$lock"
+
+# arirov's shared-scene server (share/arirov/server) runs in arisrvx with FastAPI and uvicorn; its
+# tests need pycvc (pycvc.ariadne.testing), httpx and pytest. A prefix of its own, which
+# tests/arirov/run.sh finds through ARISRVX. It needs no display and no particular ariglx.
+cvcpkg install arisrvx pycvc-cp312 fastapi-cp312 uvicorn-cp312 httpx-cp312 pytest-cp312 \
+  --prefix "$root/srv" --config release --link shared --no-fallback-to-source
+sed -n '/^- name: \(arisrvx\|libcvc\)$/{p;n;p;}' "$root/srv/share/libcvc-deps/lockfile.yaml"
+arirov_setenv "ARISRVX=$root/srv/bin/arisrvx"
 
 have=$(arirov_lock_version "$lock" libcvc)
 want=$(arirov_min_libcvc)
