@@ -59,11 +59,25 @@ jobs:
           echo "cvcpkg: $(command -v cvcpkg) $(cvcpkg --version)"
       - name: Install ariglx, Xvfb and Mesa (cvcpkg)
         run: bash ci/arirov/install-hosts.sh ~/arirov-ci
+      # CVC_ARI_COVERAGE: every ariglx the tests start writes arirov's document coverage there
+      # (libcvc 4.0.19+), which the ari-coverage job reports.
       - name: tests/arirov/run.sh
         env:
           ARIROV_TEST_OUT: ${{ runner.temp }}/out
           SDL_AUDIO_DRIVER: dummy
-        run: ARIGL=~/arirov-ci/deps/bin/ariglx bash tests/arirov/run.sh
+          CVC_ARI_COVERAGE: ${{ runner.temp }}/aricov
+        run: |
+          mkdir -p "$CVC_ARI_COVERAGE"
+          ARIGL=~/arirov-ci/deps/bin/ariglx bash tests/arirov/run.sh
+      # The shards hold document paths and counts only.
+      - name: Upload the Ariadne coverage shards
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ari-coverage-shards
+          path: ${{ runner.temp }}/aricov
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Snapshots and logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -71,3 +85,18 @@ jobs:
           name: arirov-test-out
           path: ${{ runner.temp }}/out
           if-no-files-found: ignore
+
+  # arirov's document coverage over its tests (libcvc's reusable workflow, transfix/libcvc ACV-9):
+  # the per-file text report (ari-coverage.txt, in the log), the lcov and genhtml's pages (artifact
+  # ari-coverage-html) and the job summary. Report-only (no `min:`) for now. While the newest
+  # ariglx is too old for main.ari,
+  # run.sh skips the host tests and writes no shard; allow-no-shards makes that a warning.
+  ari-coverage:
+    needs: tests
+    if: ${{ !cancelled() }}
+    uses: transfix/libcvc/.github/workflows/ari-coverage.yml@master
+    with:
+      code-base: ci/arirov/code_base.txt
+      title: arirov document coverage
+      allow-no-shards: true
+      libcvc-ref: master
