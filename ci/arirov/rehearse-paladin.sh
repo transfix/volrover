@@ -33,6 +33,14 @@ pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*"; fails=$((fails + 1)); }
 check() { local what=$1; shift; if "$@"; then pass "$what"; else fail "$what"; fi; }
 get() { curl -fsS -m 10 "$@"; }
+# Restart Apache; if it won't start, say why before failing.
+restart_apache() {
+  systemctl restart apache2 && return 0
+  apache2ctl configtest || true
+  journalctl -u apache2 --no-pager -n 40 || true
+  ss -ltnp | grep -E ':(80|443)\b' || true
+  return 1
+}
 
 echo "=== a machine like paladin ==="
 export DEBIAN_FRONTEND=noninteractive
@@ -70,7 +78,7 @@ SSLCertificateKeyFile $le/privkey.pem
 EOF
 a2enmod -q ssl proxy proxy_http
 a2ensite -q 000-default-le-ssl
-systemctl restart apache2
+restart_apache
 get "https://$site/" >/dev/null && echo "Apache serves https://$site/"
 before=$(sha256sum "$vhost" | cut -d' ' -f1)
 
