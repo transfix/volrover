@@ -23,8 +23,10 @@ PYTHON=${PYTHON:-$(command -v python3 || command -v python || true)}
 CVCPKG=${CVCPKG:-cvcpkg}
 [[ -n $PYTHON ]] || { echo "bundle.sh: no python3 (set PYTHON)" >&2; exit 2; }
 if [[ $rel == latest ]]; then
-  rel=$("$CVCPKG" search arisrvx --platform linux --arch x86_64 --link shared --build-type release \
-    --json | "$PYTHON" -I -c '
+  found=$("$CVCPKG" search arisrvx --platform linux --arch x86_64 --link shared \
+    --build-type release --json) ||
+    { echo "bundle.sh: cvcpkg search failed (it needs cvcpkg[remote])" >&2; exit 1; }
+  rel=$(printf '%s' "$found" | "$PYTHON" -I -c '
 import json, re, sys
 def key(v):
     m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:\+cvc\.(\d+))?", v)

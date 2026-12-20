@@ -89,7 +89,8 @@ jobs:
           python-version: '3.12'
       - name: cvcpkg
         run: |
-          python -m pip install --quiet 'cvcpkg @ git+https://github.com/cy-pca/cvcpkg@master'
+          # [remote]: bundle.sh latest searches cvcpkg.org, which needs httpx.
+          python -m pip install --quiet 'cvcpkg[remote] @ git+https://github.com/cy-pca/cvcpkg@master'
           echo "cvcpkg: $(command -v cvcpkg) $(cvcpkg --version)"
       - name: deploy/arisrvx/bundle.sh latest
         run: bash deploy/arisrvx/bundle.sh latest "$RUNNER_TEMP/bundles"
