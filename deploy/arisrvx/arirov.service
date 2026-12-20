@@ -1,0 +1,39 @@
+# /etc/systemd/system/arirov.service: arirov's shared scene, an arisrvx relay running
+# share/arirov/server beside its room (deploy/arisrvx/README.md). The bundle in use is the one
+# /opt/arirov points at; install.sh moves that link and restarts this.
+#
+# Every listen address is named: arisrvx serves its defaults (7700 to 7702) otherwise, which
+# cyprty's relay holds on paladin. gRPC (native clients) is public and over TLS; the WebSocket
+# listener and the HTTP service are on loopback, behind Apache's TLS.
+[Unit]
+Description=arirov's shared scene (arisrvx)
+Documentation=https://github.com/transfix/volrover/tree/master/deploy/arisrvx
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=arirov
+Group=arirov
+EnvironmentFile=/etc/arirov/arirov.env
+EnvironmentFile=-/etc/arirov/s3.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/var/lib/arirov
+ExecStart=/opt/arirov/bin/arisrvx \
+  --python /opt/arirov/share/arirov/server/main.py \
+  --doc /opt/arirov/share/arirov/server/server.ari \
+  --bind-writes on --room arirov --device-pins /var/lib/arirov/device-pins \
+  --state-listen 0.0.0.0:7710 --media-listen 127.0.0.1:7711 --ws-listen 127.0.0.1:7712 \
+  --tls-cert /etc/arirov/tls/fullchain.pem --tls-key /etc/arirov/tls/privkey.pem
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/arirov
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
