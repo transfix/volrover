@@ -99,9 +99,11 @@ fi
 
 # --- 4. switch ------------------------------------------------------------------------------------
 old=$(readlink /opt/arirov || true)
-# paladin has no curl of its own: the bundle's (cvcpkg's), with Ubuntu's CA certificates.
+# paladin has no curl of its own: the bundle's (cvcpkg's), with Ubuntu's CA certificates. After a
+# switch back it is the old bundle's, which is the one running.
+curl=$dest/bin/curl
 fetch() {
-  "$dest/bin/curl" -fsS -m 5 --cacert /etc/ssl/certs/ca-certificates.crt "$1" 2>/dev/null
+  "$curl" -fsS -m 5 --cacert /etc/ssl/certs/ca-certificates.crt "$1" 2>/dev/null
 }
 healthy() {
   for _ in $(seq 1 60); do
@@ -123,7 +125,13 @@ else
     ln -sfn "$old" /opt/arirov.new && mv -T /opt/arirov.new /opt/arirov
     systemctl reset-failed arirov.service 2>/dev/null || true
     systemctl restart arirov.service
-    echo "install.sh: $name didn't come up; back on $(basename "$old")" >&2
+    curl=$old/bin/curl
+    if healthy; then
+      echo "install.sh: $name didn't come up; back on $(basename "$old"), healthy" >&2
+    else
+      echo "install.sh: $name didn't come up; back on $(basename "$old"), which isn't" \
+        "healthy either" >&2
+    fi
   fi
   exit 1
 fi

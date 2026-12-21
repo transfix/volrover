@@ -115,7 +115,7 @@ echo "$listen" | grep -E ':771[0-3]\b' || true
 check "7710 listens on every address" grep -qE '(0\.0\.0\.0|\*|\[::\]):7710\b' <<<"$listen"
 for p in 7711 7712 7713; do
   check "$p listens on loopback only" bash -c \
-    'grep -qE "127\.0\.0\.1:$1\b" <<<"$2" && ! grep -qE "(0\.0\.0\.0|\*|\[::\]):$1\b" <<<"$2"' \
+    'grep -qE "127\.0\.0\.1\]?:$1\b" <<<"$2" && ! grep -qE "(0\.0\.0\.0|\*|\[::\]):$1\b" <<<"$2"' \
     _ "$p" "$listen"
 done
 subject=$(openssl s_client -connect 127.0.0.1:7710 -servername "$site" -alpn h2 </dev/null \
@@ -125,7 +125,7 @@ check "7710 serves paladin's certificate over TLS" grep -q "CN *= *$site" <<<"$s
 check "datasets through Apache" test "$(get "https://$site/arirov/datasets")" = "{}"
 ws=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' --http1.1 -H 'Connection: Upgrade' \
   -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
-  -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "https://$site/arirov-ws" || true)
+  -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "https://$site/arirov-ws" 2>/dev/null || true)
 echo "WebSocket upgrade through Apache: $ws"
 check "the WebSocket route upgrades (101)" test "$ws" = 101
 check "the other site's proxy is still there" grep -q 'ProxyPass /verlihub-api' "$vhost"
@@ -169,7 +169,7 @@ repack "$first-broken" broken
 out=$(bash "$kit/install.sh" "$work/$first-broken.tar.gz" 2>&1) && rc=0 || rc=$?
 echo "$out" | tail -5
 check "install.sh exits non-zero" test "$rc" -ne 0
-check "it says it switched back" grep -q "back on $first" <<<"$out"
+check "it says it switched back, healthy" grep -q "back on $first, healthy" <<<"$out"
 check "/opt/arirov points at $first again" test "$(readlink /opt/arirov)" = "/opt/$first"
 check "the service is active again" systemctl is-active --quiet arirov.service
 check "healthy again, through Apache" get -o /dev/null "https://$site/arirov/health"

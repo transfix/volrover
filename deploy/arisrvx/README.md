@@ -33,7 +33,7 @@ address in `arirov.service` is named, because arisrvx otherwise serves 7700 to 7
 - `install.sh BUNDLE [--setup]`, on paladin as root: unpacks the bundle beside the others, checks it
   (`ldd`, then `arisrvx check`), with `--setup` makes the user, directories, env file, certificate
   copy, Apache proxy and unit, then switches `/opt/arirov` to it and restarts. If the new one
-  doesn't come up, it switches back.
+  doesn't come up, it switches back and waits for the old one's health.
 - `arirov.service`, `arirov.env`, `s3.env.example`, `apache-arirov.conf`, `certbot-arirov.sh`:
   what `install.sh --setup` puts in place.
 
