@@ -13,6 +13,10 @@ name: arirov
 # the release, re-running the job (or workflow_dispatch, from master) installs the new ariglx.
 # arirov-pages.yml builds and deploys the browser page.
 #
+# server-deploy rehearses the shared-scene server's install on paladin.sublevels.net
+# (deploy/arisrvx): a bundle of the newest Linux arisrvx and share/arirov/server, installed with
+# install.sh on an Ubuntu 22.04 runner set up like paladin (ci/arirov/rehearse-paladin.sh).
+#
 # The legacy VolumeRover's build is ci.yml's; this workflow is arirov's alone.
 
 on:
@@ -24,6 +28,7 @@ on:
       - 'recipes/arirov/**'
       - 'tests/arirov/**'
       - 'ci/arirov/**'
+      - 'deploy/arisrvx/**'
       - '.github/workflows/arirov.yml'
   push:
     branches: [master]
@@ -34,6 +39,7 @@ on:
       - 'recipes/arirov/**'
       - 'tests/arirov/**'
       - 'ci/arirov/**'
+      - 'deploy/arisrvx/**'
       - '.github/workflows/arirov.yml'
   workflow_dispatch:
 
@@ -85,6 +91,32 @@ jobs:
           name: arirov-test-out
           path: ${{ runner.temp }}/out
           if-no-files-found: ignore
+
+  server-deploy:
+    # Ubuntu 22.04, paladin's: the bundle's libraries must load on its glibc (2.35).
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: cvcpkg
+        run: |
+          # [remote]: bundle.sh latest searches cvcpkg.org, which needs httpx.
+          python -m pip install --quiet 'cvcpkg[remote] @ git+https://github.com/cy-pca/cvcpkg@master'
+          echo "cvcpkg: $(command -v cvcpkg) $(cvcpkg --version)"
+      - name: deploy/arisrvx/bundle.sh latest
+        run: bash deploy/arisrvx/bundle.sh latest "$RUNNER_TEMP/bundles"
+      - name: Rehearse the install on a machine like paladin
+        run: sudo bash ci/arirov/rehearse-paladin.sh "$RUNNER_TEMP"/bundles/arirov-*.tar.gz
+      - name: Apache's log
+        if: failure()
+        run: |
+          sudo apache2ctl configtest || true
+          sudo journalctl -u apache2 --no-pager -n 40 || true
+          sudo ss -ltnp | grep -E ':(80|443)\b' || true
+          sudo tail -n 60 /var/log/apache2/error.log || true
 
   # arirov's document coverage over its tests (libcvc's reusable workflow, transfix/libcvc ACV-9):
   # the per-file text report (ari-coverage.txt, in the log), the lcov and genhtml's pages (artifact

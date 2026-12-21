@@ -1,0 +1,6 @@
+# arirov's server document, beside main.py: the relay publishes rov, which only the program writes
+# (the datasets, the guests and the shared view), to every client.
+meta: { name: arirov's shared scene, min_libcvc: 4.0.20 }
+requires: [relay, python]
+server:
+  publish: [rov]
