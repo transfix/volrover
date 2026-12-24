@@ -81,6 +81,17 @@ check_not() {
   done
   if [ -z "$found" ]; then pass "$name"; else fail "$name: found$found" "$file"; fi
 }
+# CMD, stopped after SECS seconds if it still runs (a hang would otherwise last until the job's
+# limit), saying so in its output. With no timeout(1) it runs unbounded.
+bounded() {
+  local secs=$1 rc
+  shift
+  command -v timeout >/dev/null 2>&1 || { "$@"; return; }
+  timeout -k 10 "$secs" "$@"
+  rc=$?
+  if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "stopped: still running after $secs s"; fi
+  return "$rc"
+}
 summary() {
   echo
   echo "$passed passed, $failed failed, $skipped skipped"
@@ -205,9 +216,11 @@ if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || [ "${ARIROV_TEST_PNG:-}" = 1 ]; 
 echo "exit $?" >>"$out/check.txt"
 check "$host check: it loads" "$out/check.txt" "exit 0"
 # check attaches no relay session and no network, as run and test do, so it says the Shared session
-# window's verbs (optional in requires:) are missing. Any other warning fails.
-grep -v -E "optional requirement (relay-open|relay-close|room-call|room-call-async|room-call-opts|\
-http-upload|http-request) is not available" "$out/check.txt" >"$out/check-warnings.txt"
+# window's verbs (optional in requires:) are missing; a terminal has no network either. Any other
+# warning fails.
+optional_net="optional requirement (relay-open|relay-close|room-call|room-call-async|"
+optional_net+="room-call-opts|http-upload|http-request) is not available"
+grep -v -E "$optional_net" "$out/check.txt" >"$out/check-warnings.txt"
 check_not "$host check: with no warning" "$out/check-warnings.txt" "warning"
 
 # --- 4. snapshot --terminal ---------------------------------------------------------------------
@@ -218,8 +231,8 @@ check "$host snapshot --terminal: the menu bar" "$out/terminal.txt" \
 check "$host snapshot --terminal: the data browser, empty" "$out/terminal.txt" \
   Data Open... Outputs
 # A viewport (volume_grid's views) is an ImGui widget: a terminal draws a placeholder and says so.
-grep -v "widget type 'viewport' has no registered handler" "$out/terminal.txt" \
-  >"$out/terminal-other.txt"
+grep -v "widget type 'viewport' has no registered handler" "$out/terminal.txt" |
+  grep -v -E "$optional_net" >"$out/terminal-other.txt"
 check_not "$host snapshot --terminal: no warning but the viewport placeholders" \
   "$out/terminal-other.txt" "warning"
 
@@ -231,8 +244,8 @@ fixtures=$here/data
 echo "exit $?" >>"$out/terminal-datasets.txt"
 check "$host snapshot --terminal: datasets named on the command line open" \
   "$out/terminal-datasets.txt" "tiny" "tet" "volume" "geometry" "Current volume: < tiny >" "exit 0"
-grep -v "widget type 'viewport' has no registered handler" "$out/terminal-datasets.txt" \
-  >"$out/terminal-datasets-other.txt"
+grep -v "widget type 'viewport' has no registered handler" "$out/terminal-datasets.txt" |
+  grep -v -E "$optional_net" >"$out/terminal-datasets-other.txt"
 check_not "$host snapshot --terminal, with datasets: no warning but the viewport placeholders" \
   "$out/terminal-datasets-other.txt" "warning"
 
@@ -366,7 +379,7 @@ else
     done
     # A test key, so the relay verifies this client's device: it is a guest, g and its tag.
     CVC_DEVICE_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
-      "$ARIGL" test --timeout 120 --relay "grpc://127.0.0.1:$port" --relay-room arirov \
+      bounded 240 "$ARIGL" test --timeout 120 --relay "grpc://127.0.0.1:$port" --relay-room arirov \
       --net-allow "http://$http" "$srv/tests/e2e_client.ari" >"$out/server-e2e.txt" 2>&1
     echo "exit $?" >>"$out/server-e2e.txt"
     check "$host test: end to end, a guest pushes and pulls a dataset and sets the shared view" \
@@ -375,7 +388,8 @@ else
     # with share.test set; hls_surface runs again too): connect, the people and dataset tables,
     # a dataset loaded from the room and removed, the planes and transfer function both ways.
     CVC_DEVICE_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
-      "$ARIGL" test --timeout 300 --set share.test=1 --set "share.url=grpc://127.0.0.1:$port" \
+      bounded 420 "$ARIGL" test --timeout 300 --set share.test=1 \
+      --set "share.url=grpc://127.0.0.1:$port" \
       --net-allow "http://$http" "$main" >"$out/server-window.txt" 2>&1
     echo "exit $?" >>"$out/server-window.txt"
     kill "$served" 2>/dev/null

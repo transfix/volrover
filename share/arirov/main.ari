@@ -618,6 +618,26 @@ functions: |
   ; A person in the room, as the server publishes them (rov.people.<pid>): a document can't write
   ; the room's participant tree, so each client is there by its calls (share-tick's rov_here).
   (defun share-peer (pid f) (str-concat "rov.people." pid "." f))
+  ; For the window's tests: what the window and its link hold (a failure's message), a bounded
+  ; wait for PRED (a function of no arguments), and a step on the host's standard output, so a run
+  ; that stops shows where.
+  (defun share-names (key) (if (state-exists key) (state-child-names key) (list)))
+  (defun share-diag ()
+    (str-concat "status: " (share-text (state-get "share.status"))
+                "; link: " (if (share-linked)
+                               (str-concat (share-text (share-link "state")) " "
+                                           (share-text (share-link "error")))
+                               "none")
+                "; rov.status: " (share-text (state-get "rov.status"))
+                "; rov.datasets: " (json-encode (share-names "rov.datasets"))
+                "; rov.people: " (json-encode (share-names "rov.people"))
+                "; rows: " (share-text (state-get "share.sets.count")) " datasets, "
+                (share-text (state-get "share.people.count")) " people"))
+  (defun share-await (what pred secs)
+    (set until (+ (time-now) secs))
+    (while (and (not (apply pred (list))) (< (time-now) until)) (sleep 0.05))
+    (assert (apply pred (list)) (str-concat "waited " (str secs) " s for " what "; " (share-diag))))
+  (defun share-step (what) (print (str-concat "share test: " what)))
   (defun share-me () (or (state-get "share.me.pid") ""))
   (defun share-role () (or (state-get "share.me.role") ""))
   (defun share-contributes () (or (= (share-role) "contributor") (= (share-role) "admin")))
@@ -1644,8 +1664,10 @@ tests:
   share_a_connect: |
     (if (= (or (state-get "share.test") "") "") #t
         (begin
+          (share-step "a: connect")
           (state-set "share.name" "arirov test")
           (share-connect)
+          (share-step (str-concat "a: " (share-diag)))
           (assert (share-joined) (state-get "share.status"))
           (assert (= (state-get "share.me.role") "contributor") (state-get "share.status"))
           (assert (string.starts-with (state-get "share.me.guest") "g") (state-get "share.status"))
@@ -1656,9 +1678,10 @@ tests:
                      (str-concat "Joined as arirov test (" (state-get "share.me.guest")
                                  ", contributor)."))
                   (state-get "share.status"))
-          (while (!= (state-get "rov.status") "up") (sleep 0.05))
+          (share-await "rov.status up" (lambda () (= (state-get "rov.status") "up")) 20)
           ; The people table: this client, as the server publishes it.
-          (while (< (int (or (state-get "share.people.count") "0")) 1) (sleep 0.05))
+          (share-await "this client in the people table"
+                       (lambda () (>= (int (or (state-get "share.people.count") "0")) 1)) 20)
           (assert (= (state-get "share.people.0.name") "arirov test (you)")
                   (state-get "share.people.0.name"))
           (assert (= (state-get "share.people.0.guest") (state-get "share.me.guest")))
@@ -1667,23 +1690,27 @@ tests:
           ; A second Connect while connected does nothing.
           (set h (state-get "share.handle"))
           (share-connect)
-          (assert (= (state-get "share.handle") h))))
+          (assert (= (state-get "share.handle") h))
+          (share-step "a: done")))
   share_b_push_load_remove: |
     (if (= (or (state-get "share.test") "") "") #t
         (begin
           ; tests/arirov/data/tet.off, sent as Upload... sends a picked file's chunks.
           (set body (str-concat "OFF\n4 4 0\n0 0 0\n1 0 0\n0 1 0\n0 0 1\n"
                                 "3 0 2 1\n3 0 1 3\n3 0 3 2\n3 1 2 3\n"))
+          (share-step "b: rov_upload_begin")
           (set tk (room-call "rov_upload_begin"
                              (dict "name" "tet.off" "size" (string.byte-length body))))
+          (share-step (str-concat "b: PATCH " (get-attr tk "url")))
           (set r (http-request "PATCH" (get-attr tk "url")
                                (dict "body" body
                                      "headers" (dict "X-Arirov-Ticket" (get-attr tk "ticket")
                                                      "Upload-Offset" "0"))))
+          (share-step (str-concat "b: PATCH answered " (str (get-attr r "status"))))
           (assert (= (get-attr r "status") 200) r)
           (set id (get-attr (json-parse (get-attr r "body")) "id"))
           ; Its row in the window, then loaded from the server into a dataset of its own.
-          (while (< (share-row-of id) 0) (sleep 0.05))
+          (share-await (str-concat "the row of " id) (lambda () (>= (share-row-of id) 0)) 20)
           (set row (str-concat "share.sets." (share-row-of id)))
           (assert (= (state-get (str-concat row ".name")) "tet.off"))
           (assert (= (state-get (str-concat row ".kind")) "geometry"))
@@ -1691,52 +1718,71 @@ tests:
                   (state-get (str-concat row ".size")))
           (assert (= (state-get (str-concat row ".owner")) "arirov test"))
           (assert (share-may-remove id) "its uploader may remove it")
+          (share-step (str-concat "b: load " (share-text (share-ds id "url"))))
           (share-load id)
           (set slot (state-get (str-concat "share.slot." id)))
-          (while (= (arirov-kind slot) "") (sleep 0.05))
+          (assert (not (is-null slot)) (str-concat "no slot for " id "; " (share-diag)))
+          (share-await (str-concat slot " read") (lambda () (!= (arirov-kind slot) "")) 30)
           (assert (= (arirov-kind slot) "geometry") (state-get (str-concat "data." slot ".error")))
           (assert (= (arirov-name slot) "tet") (arirov-name slot))
-          (while (!= (state-get "app.current.geometry") slot) (sleep 0.05))
+          (share-await (str-concat slot " current")
+                       (lambda () (= (state-get "app.current.geometry") slot)) 20)
           (assert (= (state-get "share.status") "Opened tet.off from the room.")
                   (state-get "share.status"))
           ; Loading it again makes the same dataset current, rather than reading it again.
           (set rows (arirov-count))
           (share-load id)
           (assert (= (arirov-count) rows))
+          (share-step "b: remove")
           (share-remove id)
-          (while (>= (share-row-of id) 0) (sleep 0.05))
+          (share-await (str-concat id "'s row gone") (lambda () (< (share-row-of id) 0)) 20)
           (assert (= (state-get "share.status") "Removed tet.off from the room.")
-                  (state-get "share.status"))))
+                  (state-get "share.status"))
+          (share-step "b: done")))
   share_c_follow_the_view: |
     (if (= (or (state-get "share.test") "") "") #t
         (begin
+          (share-step "c: a volume of its own")
           ; A volume of this client's own: a 16^3 distance field of the bunny.
           (set k (arirov-new-slot))
           (data-generate (str-concat "d" k) "sdf"
                          "{\"mesh\": \"stanford.bunny\", \"dim\": 16, \"fit\": {\"height\": 60}}")
           (set slot (arirov-add-row k "bunny field" "" "1"))
-          (while (!= (state-get "app.current.volume") slot) (sleep 0.05))
-          (while (< (share-planes 2) 2) (sleep 0.05))
+          (share-await (str-concat slot " current")
+                       (lambda () (= (state-get "app.current.volume") slot)) 60)
+          (share-await "the volume grid's planes" (lambda () (>= (share-planes 2) 2)) 30)
           (set n (share-planes 2))
+          (share-step "c: follow the room's view")
           (state-set "share.follow" 1)
           ; The room's planes come here: Z at its first plane.
           (room-call "rov_view_set" (dict "field" "slice_z" "value" 0.0))
-          (while (!= (share-text (state-get (share-grid "slice.z"))) "0") (sleep 0.05))
+          (share-await "the room's Z plane here"
+                       (lambda () (= (share-text (state-get (share-grid "slice.z"))) "0")) 20)
           ; And this client's go to the room: Z at its last, 1 as a fraction.
           (state-set (share-grid "slice.z") (- n 1))
-          (while (!= (str (float (or (state-get "rov.view.slice_z") 0))) "1.0") (sleep 0.05))
+          (share-await "this Z plane in the room"
+                       (lambda () (= (str (float (or (state-get "rov.view.slice_z") 0))) "1.0"))
+                       20)
           ; Its transfer function too: the room had none, so this one's went there.
-          (while (!= (or (state-get "rov.view.tf") "") (state-get (share-tf-key))) (sleep 0.05))
+          (share-await "this transfer function in the room"
+                       (lambda () (= (or (state-get "rov.view.tf") "") (state-get (share-tf-key))))
+                       20)
           ; A volume not from the room is never sent as the room's dataset.
           (assert (= (or (state-get "rov.view.dataset") "") "") (state-get "rov.view.dataset"))
           (state-set "share.follow" 0)
           ; This client's camera goes to the server, at rov.people.<pid> for the others to follow.
+          (share-step "c: this camera to the server")
           (state-set (share-cam "distance") 123.5)
-          (while (!= (share-text (state-get (share-peer (share-me) "camera.distance"))) "123.5")
-            (sleep 0.05))))
+          (share-await "this camera at the server"
+                       (lambda () (= (share-text (state-get (share-peer (share-me)
+                                                                        "camera.distance")))
+                                     "123.5"))
+                       20)
+          (share-step "c: done")))
   share_d_disconnect: |
     (if (= (or (state-get "share.test") "") "") #t
         (begin
+          (share-step "d: disconnect")
           (set h (state-get "share.handle"))
           (share-disconnect)
           (assert (= (state-get "share.handle") ""))

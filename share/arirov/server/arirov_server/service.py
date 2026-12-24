@@ -245,6 +245,8 @@ class Server:
         if pid:
             p = self.people.get(pid)
             if p is None or p["name"] != name or p["guest"] != gid:
+                if p is None:
+                    log.info("%s is here: %s (%s)", pid, name, gid or "unverified")
                 self.people[pid] = {"name": name, "guest": gid, "seen": self.clock(),
                                     "camera_at": 0.0, "camera": p["camera"] if p else {}}
                 changed = True
@@ -262,21 +264,25 @@ class Server:
         if now - self.swept_at < SWEEP_S:
             return False
         self.swept_at = now
-        gone = {pid for pid, p in self.people.items() if now - p["seen"] > PEOPLE_STALE_S}
+        stale = {pid for pid, p in self.people.items() if now - p["seen"] > PEOPLE_STALE_S}
         try:
             open_ = {c.get("pid") for r in self.host.clients.active()
                      for c in r.get("connections", ()) if c.get("active")}
         except Exception:  # noqa: BLE001 - a relay without the list: the timeout alone
             open_ = set()
-        if open_:
-            gone |= {pid for pid in self.people if pid not in open_}
-        for pid in gone:
+        closed = {pid for pid in self.people if pid not in open_} - stale if open_ else set()
+        for pid in stale:
+            log.info("%s left: no call in %.0f s", pid, now - self.people[pid]["seen"])
+        for pid in closed:
+            log.info("%s left: no open connection (open: %s)", pid, ", ".join(sorted(open_)))
+        for pid in stale | closed:
             del self.people[pid]
-        return bool(gone)
+        return bool(stale or closed)
 
     def bye(self, ctx) -> bool:
         if self.people.pop(pid_of(ctx), None) is None:
             return False
+        log.info("%s left: bye", pid_of(ctx))
         self.publish()
         return True
 
