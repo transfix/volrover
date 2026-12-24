@@ -54,6 +54,10 @@ A document can't write the room's participant tree, so a client is in `rov.peopl
 call notes its caller, `rov_bye` takes it out, and so does its connection closing (where the relay
 lists its connections) or 15 s with no call. arirov's window calls `rov_here` every 5 s.
 
+A guest picks the name it goes by: the `name` it gives `rov_whoami` or `rov_here` (at most 64
+characters), else the relay's username for it. That name is its row in `rov.people`, its name in
+`rov.guests`, and the `owner_name` of what it uploads.
+
 ## Functions clients call
 
 `(room-call "fn" (dict ...))`: one dict argument is the function's keyword arguments. A refusal
@@ -61,8 +65,8 @@ raises with its `code`: `forbidden` as a `PermissionError`, the others as a `Run
 
 | function | arguments | needs | returns |
 |---|---|---|---|
-| `rov_whoami` | | | `{guest, verified, name, role, used, pid}` |
-| `rov_here` | | | `#t` |
+| `rov_whoami` | `name` (optional) | | `{guest, verified, name, role, used, pid}` |
+| `rov_here` | `name` (optional) | | `#t` |
 | `rov_bye` | | | `#t`, or `#f` when it wasn't in the room |
 | `rov_camera_set` | any of `azimuth`, `elevation`, `distance`, `cx`, `cy`, `cz` | | `#t`; `#f` within 50 ms of the last |
 | `rov_upload_begin` | `name`, `size` | contributor | `{upload, url, ticket, chunk_size, size}` |

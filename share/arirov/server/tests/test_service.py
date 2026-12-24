@@ -103,6 +103,35 @@ def test_a_guests_name_follows_its_room_name(rig):
 # -- datasets: push --------------------------------------------------------------------------------
 
 
+def test_a_guest_goes_by_the_name_its_client_says(rig):
+    # The relay names a guest's participant guest-xxxx; arirov's window says the name it picked.
+    a = rig.guest(ALICE, "guest-a11c")
+    assert a.rov("rov_whoami")["name"] == "guest-a11c"
+    me = a.rov("rov_whoami", name="Alice")
+    assert me["name"] == "Alice"
+    assert rig.host.get(f"rov.people.{a.pid}.name") == "Alice"
+    assert rig.host.get(f"rov.guests.g{ALICE}.name") == "Alice"
+    # A call without one keeps it; the heartbeat renames; what it uploads carries it.
+    assert a.rov("rov_here") is True
+    assert rig.host.get(f"rov.people.{a.pid}.name") == "Alice"
+    assert a.rov("rov_here", name="Alice R") is True
+    assert rig.host.get(f"rov.people.{a.pid}.name") == "Alice R"
+    d = rig.upload(a, "head.rawiv", blob(64, 3))
+    assert rig.host.get(f"rov.datasets.{d['id']}.owner_name") == "Alice R"
+    # Another participant of the same guest goes by its own.
+    b = rig.guest(ALICE, "guest-a11c", pid="alice_two")
+    assert b.rov("rov_whoami")["name"] == "guest-a11c"
+    assert rig.host.get(f"rov.people.{a.pid}.name") == "Alice R"
+    # A name is text: not empty once trimmed, short, no control characters.
+    for bad in ("   ", "x" * 65, "a\nb", 7):
+        with pytest.raises(CallError) as e:
+            a.rov("rov_whoami", name=bad)
+        assert code_of(e) == "bad_request", bad
+    # Gone, its name goes with it.
+    assert a.rov("rov_bye") is True
+    assert a.pid not in rig.server.names
+
+
 def test_an_upload_in_chunks_becomes_a_dataset_the_room_is_sent(rig):
     alice, bob = rig.guest(ALICE, "Alice"), rig.guest(BOB, "Bob")
     data = blob(300_000, 1)

@@ -54,6 +54,7 @@ VIEW_FIELDS = ("dataset", "tf", "slice_x", "slice_y", "slice_z")
 TF_MAX = 64 << 10
 MARKS_MAX = 256
 TEXT_MAX = 128
+NAME_MAX = 64  # the name a client goes by in the room
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 RETRY_S = 60.0  # between tries at making a blob durable
 PEOPLE_STALE_S = 15.0  # a participant not heard from in this long has left (clients call every 5 s)
@@ -161,6 +162,9 @@ class Server:
         self.principals: dict[str, set[str]] = {}  # each guest's principals seen, for a ban
         # Who is in the room, by pid: {"name", "guest", "seen", "camera_at", "camera": {...}}.
         self.people: dict[str, dict] = {}
+        # The names clients said they go by (rov_whoami, rov_here), by pid; the relay's username
+        # until one says.
+        self.names: dict[str, str] = {}
         self.swept_at = 0.0
         self.tasks: set[asyncio.Task] = set()
         self.app = self._make_app()
@@ -212,7 +216,8 @@ class Server:
     def caller(self, ctx, need: str = "viewer") -> str:
         """The caller's guest id, once it may do what needs ``need``; raises CallError otherwise.
         A guest is remembered (its name, its participants) at its first call."""
-        gid, name = guest_of(ctx)
+        gid, _ = guest_of(ctx)
+        name = self.name_of(ctx)
         if gid:
             g = self.guests.guests.get(gid)
             if g is None or (name and g.get("name") != name):
@@ -236,11 +241,24 @@ class Server:
 
     # -- the people --------------------------------------------------------------------------------
 
+    def declare(self, ctx, name) -> None:
+        """The name the caller goes by, as its client says: a guest picks its own. None or ""
+        leaves it as it was."""
+        if name is None or name == "":
+            return
+        pid = pid_of(ctx)
+        if pid:
+            self.names[pid] = clean_text(name, "a name", NAME_MAX)
+
+    def name_of(self, ctx) -> str:
+        return self.names.get(pid_of(ctx)) or guest_of(ctx)[1]
+
     def here(self, ctx) -> str:
         """Note the caller as present (``rov.people.<pid>``), after dropping who has left; its pid.
         """
         pid = pid_of(ctx)
-        gid, name = guest_of(ctx)
+        gid, _ = guest_of(ctx)
+        name = self.name_of(ctx)
         changed = self._sweep()
         if pid:
             p = self.people.get(pid)
@@ -277,9 +295,11 @@ class Server:
             log.info("%s left: no open connection (open: %s)", pid, ", ".join(sorted(open_)))
         for pid in stale | closed:
             del self.people[pid]
+            self.names.pop(pid, None)
         return bool(stale or closed)
 
     def bye(self, ctx) -> bool:
+        self.names.pop(pid_of(ctx), None)
         if self.people.pop(pid_of(ctx), None) is None:
             return False
         log.info("%s left: bye", pid_of(ctx))
@@ -534,14 +554,16 @@ class Server:
         s = self
 
         @export(name="rov_whoami", clients=True)
-        async def whoami(ctx):
+        async def whoami(ctx, name=None):
+            s.declare(ctx, name)
             gid = s.caller(ctx)
-            _, name = guest_of(ctx)
-            return {"guest": gid, "verified": bool(gid), "name": name, "role": s.role_of(gid),
+            return {"guest": gid, "verified": bool(gid), "name": s.name_of(ctx),
+                    "role": s.role_of(gid),
                     "used": s.catalog.owned_by(gid) if gid else 0, "pid": pid_of(ctx)}
 
         @export(name="rov_here", clients=True)
-        async def here(ctx):
+        async def here(ctx, name=None):
+            s.declare(ctx, name)
             s.caller(ctx)
             return True
 
@@ -559,7 +581,7 @@ class Server:
         @export(name="rov_upload_begin", clients=True)
         async def upload_begin(ctx, name="", size=0):
             gid = s.caller(ctx, "contributor")
-            return s.begin(gid, guest_of(ctx)[1], name, size)
+            return s.begin(gid, s.name_of(ctx), name, size)
 
         @export(name="rov_upload_cancel", clients=True)
         async def upload_cancel(ctx, upload=""):

@@ -642,8 +642,11 @@ functions: |
   (defun share-role () (or (state-get "share.me.role") ""))
   (defun share-contributes () (or (= (share-role) "contributor") (= (share-role) "admin")))
   ; The name the others see: share.name, else guest.
+  ; The name typed in the window ("" when none), and the one the link joins as. The server is told
+  ; only a typed one; without it, it goes by the relay's name for this client (guest-xxxx).
+  (defun share-typed-name () (string.trim (share-text (state-get "share.name"))))
   (defun share-name ()
-    (set n (string.trim (share-text (state-get "share.name"))))
+    (set n (share-typed-name))
     (if (= n "") "guest" n))
 
   ; Connect: open the link, wait for the relay to join it (20 s at most), then ask the server who
@@ -677,7 +680,7 @@ functions: |
   (defun share-whoami ()
     (try
       (begin
-        (set me (room-call "rov_whoami"))
+        (set me (room-call "rov_whoami" (dict "name" (share-typed-name))))
         (state-set "share.me.guest" (share-attr me "guest" ""))
         (state-set "share.me.role" (share-attr me "role" ""))
         (state-set "share.me.verified" (if (share-attr me "verified" #f) 1 0))
@@ -1000,7 +1003,7 @@ functions: |
                     (share-camera-step)
                     (if (>= (- (time-now) (float (or (state-get "share.here_at") "0"))) 5.0)
                         (begin (state-set "share.here_at" (str (time-now)))
-                               (room-call-async "rov_here"))
+                               (room-call-async "rov_here" (dict "name" (share-typed-name))))
                         #f))
                   #f))))
     ; A dataset loaded from the room is made current once it is read.
@@ -1761,8 +1764,7 @@ tests:
           ; And this client's go to the room: Z at its last, 1 as a fraction.
           (state-set (share-grid "slice.z") (- n 1))
           (share-await "this Z plane in the room"
-                       (lambda () (= (str (float (or (state-get "rov.view.slice_z") 0))) "1.0"))
-                       20)
+                       (lambda () (= (float (or (state-get "rov.view.slice_z") -1)) 1.0)) 20)
           ; Its transfer function too: the room had none, so this one's went there.
           (share-await "this transfer function in the room"
                        (lambda () (= (or (state-get "rov.view.tf") "") (state-get (share-tf-key))))
@@ -1774,9 +1776,9 @@ tests:
           (share-step "c: this camera to the server")
           (state-set (share-cam "distance") 123.5)
           (share-await "this camera at the server"
-                       (lambda () (= (share-text (state-get (share-peer (share-me)
-                                                                        "camera.distance")))
-                                     "123.5"))
+                       (lambda ()
+                         (= (float (or (state-get (share-peer (share-me) "camera.distance")) -1))
+                            123.5))
                        20)
           (share-step "c: done")))
   share_d_disconnect: |
