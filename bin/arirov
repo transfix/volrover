@@ -14,6 +14,10 @@
 # share/arirov/python on sys.path, so the program imports arirov and calls arirov.start() for the
 # Host with arirov loaded, adds its own functions, and runs it.
 #
+# It lets the document reach arirov's shared-scene server (File > Shared session...), whose
+# datasets it loads and uploads: --net-allow https://paladin.sublevels.net, or the origin
+# $ARIROV_SERVER_ORIGIN names (none: no grant).
+#
 # Other options go to the host before the document (--fps 30, --width 1280, --python-path DIR,
 # --net-allow ORIGIN, ...). Arguments after -- are arirov's datasets to open (a relative path is
 # made absolute here, since the document resolves one against its own directory), or with --app
@@ -21,8 +25,8 @@
 #
 # The documents are in <prefix>/share/arirov, where <prefix> is this script's directory's parent,
 # so the same script works from an install and from a checkout. ariglx and arigl are taken from
-# <prefix>/bin, else from PATH; ARIROV_ARIGL names another (a libcvc build). arirov needs libcvc
-# 4.0.16 or newer (its main.ari's meta.min_libcvc).
+# <prefix>/bin, else from PATH; ARIROV_ARIGL names another (a libcvc build). arirov needs the
+# libcvc its main.ari's meta.min_libcvc names.
 set -eu
 
 me=arirov
@@ -142,6 +146,8 @@ fi
 
 set -- run
 [ -n "$terminal" ] && set -- "$@" --terminal
+server_origin=${ARIROV_SERVER_ORIGIN:-https://paladin.sublevels.net}
+[ "$server_origin" = none ] || set -- "$@" --net-allow "$server_origin"
 [ -n "$app" ] && set -- "$@" --python-path "$share/python"
 eval "set -- \"\$@\" $host_args"
 if [ -n "$app" ]; then set -- "$@" "$app"; else set -- "$@" "$share/main.ari"; fi

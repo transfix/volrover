@@ -15,10 +15,15 @@
 #                                      $ARIROV_DEMO_REF (or copied from $ARIROV_DEMO_DIR, a libcvc
 #                                      checkout's examples/data) and checked against their SHA-256
 #                arirov/ariadne.config.json   the page's config: the datasets as arirov's
-#                                      arguments, every file the document reads preloaded
+#                                      arguments, every file the document reads preloaded, and
+#                                      arirov's server: its origin (--net-allow) and relay
+#                                      (share.url), and a device key of the page's own
 #
-# The datasets are copies on the page's own origin, so the page needs no network flag and no
-# other origin's CORS. When the newest ariglx-web's libcvc is older than main.ari's
+# The datasets are copies on the page's own origin, so opening them needs no network flag and no
+# other origin's CORS. The Shared session window reaches arirov's server:
+# ARIROV_SERVER_ORIGIN (https://paladin.sublevels.net) for its datasets, ARIROV_SERVER_WS
+# (wss://paladin.sublevels.net/arirov-ws) for its relay; its ARIROV_ORIGINS lets the page's origin
+# in. When the newest ariglx-web's libcvc is older than main.ari's
 # meta.min_libcvc, the page could not load arirov: the site is still built and checked, the step
 # warns, and its output is deploy=false. Otherwise deploy=true ($GITHUB_OUTPUT, else printed).
 set -euo pipefail
@@ -112,7 +117,9 @@ preload=()
 while IFS= read -r f; do preload+=("${f#"$app"/}"); done < <(
   find "$app/python" "$app/icons" "$app/data" -type f ! -name README.md | LC_ALL=C sort)
 
-ARIROV_TITLE="arirov: VolumeRover in the browser" "$PYTHON" - "$app/ariadne.config.json" \
+ARIROV_SERVER_ORIGIN=${ARIROV_SERVER_ORIGIN:-https://paladin.sublevels.net} \
+  ARIROV_SERVER_WS=${ARIROV_SERVER_WS:-wss://paladin.sublevels.net/arirov-ws} \
+  ARIROV_TITLE="arirov: VolumeRover in the browser" "$PYTHON" - "$app/ariadne.config.json" \
   "${#preload[@]}" "${preload[@]}" "${data_args[@]}" <<'PY'
 import json, os, sys
 out, n = sys.argv[1], int(sys.argv[2])
@@ -125,6 +132,12 @@ config = {
     "args": args,
     "preload": preload,
     "fullscreen_button": True,
+    # arirov's shared-scene server (File > Shared session...): its relay over the page's
+    # WebSocket, and its datasets over https. A device key of the page's own (in localStorage)
+    # lets the relay verify this browser, so the server knows it as the same guest each visit.
+    "flags": ["--net-allow", os.environ["ARIROV_SERVER_ORIGIN"],
+              "--set", "share.url=" + os.environ["ARIROV_SERVER_WS"]],
+    "device_identity": True,
 }
 with open(out, "w", encoding="utf-8") as f:
     json.dump(config, f, indent=2)
@@ -155,9 +168,15 @@ for f in config["preload"] + config["args"]:
         problems.append("config names " + f + ", which is not there")
 if not any(p.startswith("python/arirov/") for p in config["preload"]):
     problems.append("the arirov package is not preloaded")
+flags = config.get("flags", [])
+if "--net-allow" not in flags or not any(f.startswith("share.url=wss://") for f in flags):
+    problems.append("the server's origin and relay are not in its flags: %s" % flags)
+if config.get("device_identity") is not True:
+    problems.append("no device identity, so the relay can't verify the page")
 if problems:
     sys.exit("arirov page: " + "; ".join(problems))
-print("arirov page: %d preloaded files, datasets %s" % (len(config["preload"]), config["args"]))
+print("arirov page: %d preloaded files, datasets %s, flags %s"
+      % (len(config["preload"]), config["args"], " ".join(config["flags"])))
 PY
 du -sh "$site" | sed 's/^/site: /'
 arirov_output "deploy=$deploy"

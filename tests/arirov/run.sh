@@ -113,17 +113,27 @@ launch() { # launch NAME [ENV=VALUE...] -- [arirov args...]: bin/arirov's output
   echo "exit $?" >>"$out/$name.txt"
 }
 
+# The launcher lets main.ari reach arirov's server: its origin, as --dry-run prints it.
+net="'--net-allow' 'https://paladin.sublevels.net'"
 launch launcher-default ARIROV_ARIGL="$fake/ariglx" -- --dry-run
-check "launcher: ariglx run on share/arirov/main.ari" "$out/launcher-default.txt" \
+check "launcher: ariglx run on share/arirov/main.ari, with arirov's server's network" \
+  "$out/launcher-default.txt" "$fake/ariglx 'run' $net '$main'" "exit 0"
+launch launcher-server ARIROV_ARIGL="$fake/ariglx" ARIROV_SERVER_ORIGIN=https://example.org \
+  -- --dry-run
+check "launcher: ARIROV_SERVER_ORIGIN names another server" "$out/launcher-server.txt" \
+  "$fake/ariglx 'run' '--net-allow' 'https://example.org' '$main'" "exit 0"
+launch launcher-no-server ARIROV_ARIGL="$fake/ariglx" ARIROV_SERVER_ORIGIN=none -- --dry-run
+check "launcher: ARIROV_SERVER_ORIGIN=none grants none" "$out/launcher-no-server.txt" \
   "$fake/ariglx 'run' '$main'" "exit 0"
 launch launcher-path PATH="$fake:/usr/bin:/bin" -- --dry-run
-check "launcher: ariglx from PATH" "$out/launcher-path.txt" "$fake/ariglx 'run' '$main'" "exit 0"
+check "launcher: ariglx from PATH" "$out/launcher-path.txt" "$fake/ariglx 'run' $net '$main'" \
+  "exit 0"
 launch launcher-no-python PATH="$fake:/usr/bin:/bin" -- --dry-run --no-python
 check "launcher: --no-python runs the stock arigl" "$out/launcher-no-python.txt" \
-  "$fake/arigl 'run' '$main'" "exit 0"
+  "$fake/arigl 'run' $net '$main'" "exit 0"
 launch launcher-terminal ARIROV_ARIGL="$fake/ariglx" -- --dry-run --terminal --fps 30
 check "launcher: --terminal, host flags before the document" "$out/launcher-terminal.txt" \
-  "$fake/ariglx 'run' '--terminal' '--fps' '30' '$main'" "exit 0"
+  "$fake/ariglx 'run' '--terminal' $net '--fps' '30' '$main'" "exit 0"
 launch launcher-datasets ARIROV_ARIGL="$fake/ariglx" -- --dry-run -- vol.rawiv \
   https://example.org/a.rawiv missing.rawiv
 check "launcher: datasets after --, an existing relative path made absolute" \
@@ -132,7 +142,8 @@ check "launcher: datasets after --, an existing relative path made absolute" \
 launch launcher-app ARIROV_ARIGL="$fake/ariglx" -- --dry-run --app prog.py -- --x 1
 check "launcher: --app runs the program with arirov's package on sys.path" \
   "$out/launcher-app.txt" \
-  "$fake/ariglx 'run' '--python-path' '$share/python' '$work/data/prog.py' '--x' '1'" "exit 0"
+  "$fake/ariglx 'run' $net '--python-path' '$share/python' '$work/data/prog.py' '--x' '1'" \
+  "exit 0"
 launch launcher-app-no-python PATH="$fake:/usr/bin:/bin" -- --dry-run --no-python --app prog.py
 check "launcher: --app with --no-python is refused" "$out/launcher-app-no-python.txt" \
   "needs ariglx" "exit 2"
@@ -162,7 +173,7 @@ if CVC_SOURCE_DIR=$root CVC_INSTALL_DIR=$prefix bash "$root/recipes/arirov/build
   fi
   ARIROV_ARIGL="$fake/ariglx" sh "$prefix/bin/arirov" --dry-run >"$out/launcher-installed.txt" 2>&1
   check "launcher, installed: the prefix's documents" "$out/launcher-installed.txt" \
-    "'run' '$prefix/share/arirov/main.ari'"
+    "'run' $net '$prefix/share/arirov/main.ari'"
 else
   fail "recipe: build.sh failed" "$out/recipe-build.txt"
 fi
@@ -193,7 +204,11 @@ if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || [ "${ARIROV_TEST_PNG:-}" = 1 ]; 
 "$ARIGL" check "$main" >"$out/check.txt" 2>&1
 echo "exit $?" >>"$out/check.txt"
 check "$host check: it loads" "$out/check.txt" "exit 0"
-check_not "$host check: with no warning" "$out/check.txt" "warning"
+# check attaches no relay session and no network, as run and test do, so it says the Shared session
+# window's verbs (optional in requires:) are missing. Any other warning fails.
+grep -v -E "optional requirement (relay-open|relay-close|room-call|room-call-async|room-roster|\
+http-upload|http-request) is not available" "$out/check.txt" >"$out/check-warnings.txt"
+check_not "$host check: with no warning" "$out/check-warnings.txt" "warning"
 
 # --- 4. snapshot --terminal ---------------------------------------------------------------------
 "$ARIGL" snapshot --terminal --frames 60 --width 120 --height 40 "$main" >"$out/terminal.txt" 2>&1
@@ -354,10 +369,19 @@ else
       "$ARIGL" test --timeout 120 --relay "grpc://127.0.0.1:$port" --relay-room arirov \
       --net-allow "http://$http" "$srv/tests/e2e_client.ari" >"$out/server-e2e.txt" 2>&1
     echo "exit $?" >>"$out/server-e2e.txt"
-    kill "$served" 2>/dev/null
-    wait "$served" 2>/dev/null
     check "$host test: end to end, a guest pushes and pulls a dataset and sets the shared view" \
       "$out/server-e2e.txt" "1 document, 0 failed" "exit 0"
+    # main.ari's Shared session window against the same server (its share_* tests, which run only
+    # with share.test set; hls_surface runs again too): connect, the people and dataset tables,
+    # a dataset loaded from the room and removed, the planes and transfer function both ways.
+    CVC_DEVICE_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+      "$ARIGL" test --timeout 300 --set share.test=1 --set "share.url=grpc://127.0.0.1:$port" \
+      --net-allow "http://$http" "$main" >"$out/server-window.txt" 2>&1
+    echo "exit $?" >>"$out/server-window.txt"
+    kill "$served" 2>/dev/null
+    wait "$served" 2>/dev/null
+    check "$host test: the Shared session window against the server" \
+      "$out/server-window.txt" "1 document, 0 failed" "exit 0"
   fi
 fi
 
