@@ -169,7 +169,7 @@ for f in config["preload"] + config["args"]:
 if not any(p.startswith("python/arirov/") for p in config["preload"]):
     problems.append("the arirov package is not preloaded")
 flags = config.get("flags", [])
-if "--net-allow" not in flags or not any(f.startswith("share.url=wss://") for f in flags):
+if "--net-allow" not in flags or not any(f.startswith(("share.url=wss://", "share.url=ws://")) for f in flags):
     problems.append("the server's origin and relay are not in its flags: %s" % flags)
 if config.get("device_identity") is not True:
     problems.append("no device identity, so the relay can't verify the page")

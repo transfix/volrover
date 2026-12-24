@@ -12,6 +12,11 @@
   ``Upload-Offset`` the server answered last, as libcvc's ``http-upload`` sends them.
 * **The shared view** is ``rov.view``: the dataset, the transfer function's model, the slices and
   the marks, changed through ``rov_view_set``, ``rov_mark_add`` and ``rov_mark_remove``.
+* **The people** are ``rov.people.<pid>``: each participant that has called (its name, guest id,
+  role and camera). A document can't write the room's participant tree, so a client is present by
+  calling: ``rov_whoami`` as it joins, ``rov_here`` every few seconds, ``rov_camera_set`` as its
+  camera moves, and ``rov_bye`` as it leaves. One the relay reports gone, or not heard from in
+  ``PEOPLE_STALE_S``, has left.
 
 Everything runs on the program's loop (arisrvx's script thread). The relay applies what the
 service writes under ``rov`` on its next room step, and every client is sent it.
@@ -51,6 +56,11 @@ MARKS_MAX = 256
 TEXT_MAX = 128
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 RETRY_S = 60.0  # between tries at making a blob durable
+PEOPLE_STALE_S = 15.0  # a participant not heard from in this long has left (clients call every 5 s)
+SWEEP_S = 1.0  # at most this often, the relay's connections are read for who has left
+CAMERA_FIELDS = ("azimuth", "elevation", "distance", "cx", "cy", "cz")
+CAMERA_MIN_S = 0.05  # a participant's camera is taken at most twenty times a second
+PID = re.compile(r"^[A-Za-z0-9_]{1,64}$")
 
 
 def _rank(role: str) -> int:
@@ -75,6 +85,13 @@ def guest_of(ctx) -> tuple[str, str]:
     device = str(c.get("device") or "").lower()
     gid = f"g{device}" if c.get("verified") and device else ""
     return (gid if GUEST_ID.match(gid) else ""), str(c.get("username") or "")
+
+
+def pid_of(ctx) -> str:
+    """A call's participant: without an authenticate hook (arirov has none), arisrv makes the
+    caller's pid its principal's id."""
+    pid = str((getattr(ctx, "principal", None) or {}).get("id") or "")
+    return pid if PID.match(pid) else ""
 
 
 def clean_text(value, what: str, limit: int = TEXT_MAX) -> str:
@@ -142,6 +159,9 @@ class Server:
         self.view.update(read_json(self.view_path, {}))
         self.uploads: dict[str, Upload] = {}
         self.principals: dict[str, set[str]] = {}  # each guest's principals seen, for a ban
+        # Who is in the room, by pid: {"name", "guest", "seen", "camera_at", "camera": {...}}.
+        self.people: dict[str, dict] = {}
+        self.swept_at = 0.0
         self.tasks: set[asyncio.Task] = set()
         self.app = self._make_app()
         self._export()
@@ -178,6 +198,10 @@ class Server:
                        for g, v in self.guests.guests.items()},
             "view": {**{k: self.view[k] for k in VIEW_FIELDS}, "rev": self.view["rev"],
                      "marks": dict(self.view["marks"])},
+            "people": {pid: {"name": p["name"], "guest": p["guest"],
+                             "role": self.role_of(p["guest"]) if p["guest"] else "unverified",
+                             "camera": dict(p["camera"])}
+                       for pid, p in self.people.items()},
         }
 
     def publish(self) -> None:
@@ -200,6 +224,7 @@ class Server:
                 self.principals.setdefault(gid, set()).add(str(principal))
             if self.guests.guests[gid].get("banned"):
                 raise CallError("forbidden", "this guest is banned from the room")
+        self.here(ctx)
         if need != "viewer":
             if not gid:
                 raise CallError("unverified", "this device hasn't proved its key to the relay, "
@@ -208,6 +233,72 @@ class Server:
                 raise CallError("forbidden", f"that needs the {need} role; you are "
                                              f"{self.role_of(gid)}")
         return gid
+
+    # -- the people --------------------------------------------------------------------------------
+
+    def here(self, ctx) -> str:
+        """Note the caller as present (``rov.people.<pid>``), after dropping who has left; its pid.
+        """
+        pid = pid_of(ctx)
+        gid, name = guest_of(ctx)
+        changed = self._sweep()
+        if pid:
+            p = self.people.get(pid)
+            if p is None or p["name"] != name or p["guest"] != gid:
+                self.people[pid] = {"name": name, "guest": gid, "seen": self.clock(),
+                                    "camera_at": 0.0, "camera": p["camera"] if p else {}}
+                changed = True
+            else:
+                p["seen"] = self.clock()
+        if changed:
+            self.publish()
+        return pid
+
+    def _sweep(self) -> bool:
+        """Drop who has left: not heard from in PEOPLE_STALE_S, or, where the relay lists its
+        connections (host.clients; not under the test harness), with none open. Whether any went.
+        """
+        now = self.clock()
+        if now - self.swept_at < SWEEP_S:
+            return False
+        self.swept_at = now
+        gone = {pid for pid, p in self.people.items() if now - p["seen"] > PEOPLE_STALE_S}
+        try:
+            open_ = {c.get("pid") for r in self.host.clients.active()
+                     for c in r.get("connections", ()) if c.get("active")}
+        except Exception:  # noqa: BLE001 - a relay without the list: the timeout alone
+            open_ = set()
+        if open_:
+            gone |= {pid for pid in self.people if pid not in open_}
+        for pid in gone:
+            del self.people[pid]
+        return bool(gone)
+
+    def bye(self, ctx) -> bool:
+        if self.people.pop(pid_of(ctx), None) is None:
+            return False
+        self.publish()
+        return True
+
+    def camera_set(self, pid: str, values: dict) -> bool:
+        """The caller's camera (its main view's orbit, any of CAMERA_FIELDS), at
+        rov.people.<pid>.camera, for others to follow; False when it came sooner than CAMERA_MIN_S
+        after the last."""
+        cam = {k: float(_number(v, k)) for k, v in values.items() if v is not None}
+        if not cam:
+            raise CallError("bad_request", f"a camera is one or more of {', '.join(CAMERA_FIELDS)}")
+        p = self.people.get(pid)
+        if p is None:
+            raise CallError("not_found", "the caller is not in the room")
+        now = self.clock()
+        if now - p["camera_at"] < CAMERA_MIN_S:
+            return False
+        p["camera_at"] = now
+        for k, v in cam.items():
+            if p["camera"].get(k) != v:
+                self.host.set(f"{NS}.people.{pid}.camera.{k}", v)
+        p["camera"] = {**p["camera"], **cam}
+        return True
 
     # -- uploads -----------------------------------------------------------------------------------
 
@@ -441,7 +532,23 @@ class Server:
             gid = s.caller(ctx)
             _, name = guest_of(ctx)
             return {"guest": gid, "verified": bool(gid), "name": name, "role": s.role_of(gid),
-                    "used": s.catalog.owned_by(gid) if gid else 0}
+                    "used": s.catalog.owned_by(gid) if gid else 0, "pid": pid_of(ctx)}
+
+        @export(name="rov_here", clients=True)
+        async def here(ctx):
+            s.caller(ctx)
+            return True
+
+        @export(name="rov_bye", clients=True)
+        async def bye(ctx):
+            return s.bye(ctx)
+
+        @export(name="rov_camera_set", clients=True)
+        async def camera_set(ctx, azimuth=None, elevation=None, distance=None, cx=None, cy=None,
+                             cz=None):
+            s.caller(ctx)
+            return s.camera_set(pid_of(ctx), {"azimuth": azimuth, "elevation": elevation,
+                                              "distance": distance, "cx": cx, "cy": cy, "cz": cz})
 
         @export(name="rov_upload_begin", clients=True)
         async def upload_begin(ctx, name="", size=0):

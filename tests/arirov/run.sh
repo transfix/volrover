@@ -206,7 +206,7 @@ echo "exit $?" >>"$out/check.txt"
 check "$host check: it loads" "$out/check.txt" "exit 0"
 # check attaches no relay session and no network, as run and test do, so it says the Shared session
 # window's verbs (optional in requires:) are missing. Any other warning fails.
-grep -v -E "optional requirement (relay-open|relay-close|room-call|room-call-async|room-roster|\
+grep -v -E "optional requirement (relay-open|relay-close|room-call|room-call-async|room-call-opts|\
 http-upload|http-request) is not available" "$out/check.txt" >"$out/check-warnings.txt"
 check_not "$host check: with no warning" "$out/check-warnings.txt" "warning"
 

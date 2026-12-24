@@ -47,6 +47,12 @@ The server document (`server.ari`) publishes `rov`, which only this program writ
 | `rov.guests.<guest>.{name, role, banned}` | the guests seen |
 | `rov.view.{dataset, tf, slice_x, slice_y, slice_z, rev}` | the shared view; `rev` counts its changes |
 | `rov.view.marks.<id>.{x, y, z, label, owner}` | the view's marks |
+| `rov.people.<pid>.{name, guest, role}` | who is in the room (`role` `unverified` for a device that didn't prove its key) |
+| `rov.people.<pid>.camera.{azimuth, elevation, distance, cx, cy, cz}` | each one's main camera, as it last sent it |
+
+A document can't write the room's participant tree, so a client is in `rov.people` by calling: every
+call notes its caller, `rov_bye` takes it out, and so does its connection closing (where the relay
+lists its connections) or 15 s with no call. arirov's window calls `rov_here` every 5 s.
 
 ## Functions clients call
 
@@ -55,7 +61,10 @@ raises with its `code`: `forbidden` as a `PermissionError`, the others as a `Run
 
 | function | arguments | needs | returns |
 |---|---|---|---|
-| `rov_whoami` | | | `{guest, verified, name, role, used}` |
+| `rov_whoami` | | | `{guest, verified, name, role, used, pid}` |
+| `rov_here` | | | `#t` |
+| `rov_bye` | | | `#t`, or `#f` when it wasn't in the room |
+| `rov_camera_set` | any of `azimuth`, `elevation`, `distance`, `cx`, `cy`, `cz` | | `#t`; `#f` within 50 ms of the last |
 | `rov_upload_begin` | `name`, `size` | contributor | `{upload, url, ticket, chunk_size, size}` |
 | `rov_upload_cancel` | `upload` | its owner | `#t` |
 | `rov_dataset_remove` | `id` | its owner or an admin | `#t` |

@@ -144,7 +144,8 @@ key, shown), `arirov.open_dataset(uri)`, `arirov.status(text)`, `arirov.loaded` 
     in chunks, with a progress bar; **Remove** takes out one's own (an admin's: any). The server
     checks the caps (2 GB a file, 10 GB in all).
   - **People**: everyone in the room, with their guest id and role. **Follow camera** makes the
-    main view's camera follow theirs: each client writes its camera's orbit under its participant.
+    main view's camera follow theirs: each client sends its camera's orbit to the server, which
+    publishes it with the people.
   - **Follow the room's view**: the room's dataset, transfer function and volume grid planes are
     this view's, both ways. A change here is sent at most ten times a second, and the planes go as
     fractions of the volume.
