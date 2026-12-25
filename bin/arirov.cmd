@@ -14,6 +14,9 @@ rem Other options go to the host before the document; arguments after -- are the
 rem (a relative path is made absolute), or with --app the program's.
 rem The documents are in <prefix>\share\arirov, <prefix> being this script's directory's parent.
 rem ariglx and arigl come from <prefix>\bin, else PATH; ARIROV_ARIGL names another.
+rem It lets the document reach arirov's shared-scene server (File ^> Shared session...):
+rem --net-allow https://paladin.sublevels.net, or the origin ARIROV_SERVER_ORIGIN names (none: no
+rem grant).
 setlocal EnableExtensions DisableDelayedExpansion
 
 set "ME=arirov"
@@ -118,11 +121,14 @@ if not defined NOPYTHON echo %ME%: or --no-python for the stock arigl 1>&2
 exit /b 2
 :have_host
 
+set "NET= --net-allow "https://paladin.sublevels.net""
+if defined ARIROV_SERVER_ORIGIN set NET= --net-allow "%ARIROV_SERVER_ORIGIN%"
+if /i "%ARIROV_SERVER_ORIGIN%"=="none" set "NET="
 if defined APP goto cmdline_app
-set CMDLINE="%HOST%" run%MODE%%HOSTARGS% "%SHARE%\main.ari"%DOCARGS%
+set CMDLINE="%HOST%" run%MODE%%NET%%HOSTARGS% "%SHARE%\main.ari"%DOCARGS%
 goto cmdline_done
 :cmdline_app
-set CMDLINE="%HOST%" run%MODE% --python-path "%SHARE%\python"%HOSTARGS% "%APP%"%DOCARGS%
+set CMDLINE="%HOST%" run%MODE%%NET% --python-path "%SHARE%\python"%HOSTARGS% "%APP%"%DOCARGS%
 :cmdline_done
 
 if not defined DRYRUN goto run

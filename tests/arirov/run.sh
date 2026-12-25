@@ -81,6 +81,17 @@ check_not() {
   done
   if [ -z "$found" ]; then pass "$name"; else fail "$name: found$found" "$file"; fi
 }
+# CMD, stopped after SECS seconds if it still runs (a hang would otherwise last until the job's
+# limit), saying so in its output. With no timeout(1) it runs unbounded.
+bounded() {
+  local secs=$1 rc
+  shift
+  command -v timeout >/dev/null 2>&1 || { "$@"; return; }
+  timeout -k 10 "$secs" "$@"
+  rc=$?
+  if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then echo "stopped: still running after $secs s"; fi
+  return "$rc"
+}
 summary() {
   echo
   echo "$passed passed, $failed failed, $skipped skipped"
@@ -113,17 +124,27 @@ launch() { # launch NAME [ENV=VALUE...] -- [arirov args...]: bin/arirov's output
   echo "exit $?" >>"$out/$name.txt"
 }
 
+# The launcher lets main.ari reach arirov's server: its origin, as --dry-run prints it.
+net="'--net-allow' 'https://paladin.sublevels.net'"
 launch launcher-default ARIROV_ARIGL="$fake/ariglx" -- --dry-run
-check "launcher: ariglx run on share/arirov/main.ari" "$out/launcher-default.txt" \
+check "launcher: ariglx run on share/arirov/main.ari, with arirov's server's network" \
+  "$out/launcher-default.txt" "$fake/ariglx 'run' $net '$main'" "exit 0"
+launch launcher-server ARIROV_ARIGL="$fake/ariglx" ARIROV_SERVER_ORIGIN=https://example.org \
+  -- --dry-run
+check "launcher: ARIROV_SERVER_ORIGIN names another server" "$out/launcher-server.txt" \
+  "$fake/ariglx 'run' '--net-allow' 'https://example.org' '$main'" "exit 0"
+launch launcher-no-server ARIROV_ARIGL="$fake/ariglx" ARIROV_SERVER_ORIGIN=none -- --dry-run
+check "launcher: ARIROV_SERVER_ORIGIN=none grants none" "$out/launcher-no-server.txt" \
   "$fake/ariglx 'run' '$main'" "exit 0"
 launch launcher-path PATH="$fake:/usr/bin:/bin" -- --dry-run
-check "launcher: ariglx from PATH" "$out/launcher-path.txt" "$fake/ariglx 'run' '$main'" "exit 0"
+check "launcher: ariglx from PATH" "$out/launcher-path.txt" "$fake/ariglx 'run' $net '$main'" \
+  "exit 0"
 launch launcher-no-python PATH="$fake:/usr/bin:/bin" -- --dry-run --no-python
 check "launcher: --no-python runs the stock arigl" "$out/launcher-no-python.txt" \
-  "$fake/arigl 'run' '$main'" "exit 0"
+  "$fake/arigl 'run' $net '$main'" "exit 0"
 launch launcher-terminal ARIROV_ARIGL="$fake/ariglx" -- --dry-run --terminal --fps 30
 check "launcher: --terminal, host flags before the document" "$out/launcher-terminal.txt" \
-  "$fake/ariglx 'run' '--terminal' '--fps' '30' '$main'" "exit 0"
+  "$fake/ariglx 'run' '--terminal' $net '--fps' '30' '$main'" "exit 0"
 launch launcher-datasets ARIROV_ARIGL="$fake/ariglx" -- --dry-run -- vol.rawiv \
   https://example.org/a.rawiv missing.rawiv
 check "launcher: datasets after --, an existing relative path made absolute" \
@@ -132,7 +153,8 @@ check "launcher: datasets after --, an existing relative path made absolute" \
 launch launcher-app ARIROV_ARIGL="$fake/ariglx" -- --dry-run --app prog.py -- --x 1
 check "launcher: --app runs the program with arirov's package on sys.path" \
   "$out/launcher-app.txt" \
-  "$fake/ariglx 'run' '--python-path' '$share/python' '$work/data/prog.py' '--x' '1'" "exit 0"
+  "$fake/ariglx 'run' $net '--python-path' '$share/python' '$work/data/prog.py' '--x' '1'" \
+  "exit 0"
 launch launcher-app-no-python PATH="$fake:/usr/bin:/bin" -- --dry-run --no-python --app prog.py
 check "launcher: --app with --no-python is refused" "$out/launcher-app-no-python.txt" \
   "needs ariglx" "exit 2"
@@ -162,7 +184,7 @@ if CVC_SOURCE_DIR=$root CVC_INSTALL_DIR=$prefix bash "$root/recipes/arirov/build
   fi
   ARIROV_ARIGL="$fake/ariglx" sh "$prefix/bin/arirov" --dry-run >"$out/launcher-installed.txt" 2>&1
   check "launcher, installed: the prefix's documents" "$out/launcher-installed.txt" \
-    "'run' '$prefix/share/arirov/main.ari'"
+    "'run' $net '$prefix/share/arirov/main.ari'"
 else
   fail "recipe: build.sh failed" "$out/recipe-build.txt"
 fi
@@ -193,7 +215,13 @@ if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || [ "${ARIROV_TEST_PNG:-}" = 1 ]; 
 "$ARIGL" check "$main" >"$out/check.txt" 2>&1
 echo "exit $?" >>"$out/check.txt"
 check "$host check: it loads" "$out/check.txt" "exit 0"
-check_not "$host check: with no warning" "$out/check.txt" "warning"
+# check attaches no relay session and no network, as run and test do, so it says the Shared session
+# window's verbs (optional in requires:) are missing; a terminal has no network either. Any other
+# warning fails.
+optional_net="optional requirement (relay-open|relay-close|room-call|room-call-async|"
+optional_net+="room-call-opts|http-upload|http-request) is not available"
+grep -v -E "$optional_net" "$out/check.txt" >"$out/check-warnings.txt"
+check_not "$host check: with no warning" "$out/check-warnings.txt" "warning"
 
 # --- 4. snapshot --terminal ---------------------------------------------------------------------
 "$ARIGL" snapshot --terminal --frames 60 --width 120 --height 40 "$main" >"$out/terminal.txt" 2>&1
@@ -203,8 +231,8 @@ check "$host snapshot --terminal: the menu bar" "$out/terminal.txt" \
 check "$host snapshot --terminal: the data browser, empty" "$out/terminal.txt" \
   Data Open... Outputs
 # A viewport (volume_grid's views) is an ImGui widget: a terminal draws a placeholder and says so.
-grep -v "widget type 'viewport' has no registered handler" "$out/terminal.txt" \
-  >"$out/terminal-other.txt"
+grep -v "widget type 'viewport' has no registered handler" "$out/terminal.txt" |
+  grep -v -E "$optional_net" >"$out/terminal-other.txt"
 check_not "$host snapshot --terminal: no warning but the viewport placeholders" \
   "$out/terminal-other.txt" "warning"
 
@@ -216,8 +244,8 @@ fixtures=$here/data
 echo "exit $?" >>"$out/terminal-datasets.txt"
 check "$host snapshot --terminal: datasets named on the command line open" \
   "$out/terminal-datasets.txt" "tiny" "tet" "volume" "geometry" "Current volume: < tiny >" "exit 0"
-grep -v "widget type 'viewport' has no registered handler" "$out/terminal-datasets.txt" \
-  >"$out/terminal-datasets-other.txt"
+grep -v "widget type 'viewport' has no registered handler" "$out/terminal-datasets.txt" |
+  grep -v -E "$optional_net" >"$out/terminal-datasets-other.txt"
 check_not "$host snapshot --terminal, with datasets: no warning but the viewport placeholders" \
   "$out/terminal-datasets-other.txt" "warning"
 
@@ -351,13 +379,23 @@ else
     done
     # A test key, so the relay verifies this client's device: it is a guest, g and its tag.
     CVC_DEVICE_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
-      "$ARIGL" test --timeout 120 --relay "grpc://127.0.0.1:$port" --relay-room arirov \
+      bounded 240 "$ARIGL" test --timeout 120 --relay "grpc://127.0.0.1:$port" --relay-room arirov \
       --net-allow "http://$http" "$srv/tests/e2e_client.ari" >"$out/server-e2e.txt" 2>&1
     echo "exit $?" >>"$out/server-e2e.txt"
-    kill "$served" 2>/dev/null
-    wait "$served" 2>/dev/null
     check "$host test: end to end, a guest pushes and pulls a dataset and sets the shared view" \
       "$out/server-e2e.txt" "1 document, 0 failed" "exit 0"
+    # main.ari's Shared session window against the same server (its share_* tests, which run only
+    # with share.test set; hls_surface runs again too): connect, the people and dataset tables,
+    # a dataset loaded from the room and removed, the planes and transfer function both ways.
+    CVC_DEVICE_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
+      bounded 420 "$ARIGL" test --timeout 300 --set share.test=1 \
+      --set "share.url=grpc://127.0.0.1:$port" \
+      --net-allow "http://$http" "$main" >"$out/server-window.txt" 2>&1
+    echo "exit $?" >>"$out/server-window.txt"
+    kill "$served" 2>/dev/null
+    wait "$served" 2>/dev/null
+    check "$host test: the Shared session window against the server" \
+      "$out/server-window.txt" "1 document, 0 failed" "exit 0"
   fi
 fi
 

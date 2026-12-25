@@ -64,8 +64,9 @@ meta:
   # HLS Surface dialog and hls.surface-start (transfix/libcvc#1816); the shared, fitted transfer
   # function (follow:, fit_opacity:, volume_grid's tf_window: transfix/libcvc#1899), and its
   # opacity table sized for VTK (transfix/libcvc#1928: on 4.0.19 the fitted opacity asked VTK for
-  # a 65536-texel table, and it warned that the mapping may be wrong).
-  min_libcvc: 4.0.20
+  # a 65536-texel table, and it warned that the mapping may be wrong). The Shared session window
+  # opens its link to arirov's server with relay-open's calls and subscribe (transfix/libcvc#1997).
+  min_libcvc: 4.0.23
   # Its icon, as the shell's Apps menu and Launcher show it (libcvc's
   # docs/roadmap/ARIADNE_SHELL.md 4.9).
   icons:
@@ -81,6 +82,15 @@ requires:
   - ui.menubar
   - state-info                     # the state inspector (View > Dev tools)
   - state-set-typed
+  # The Shared session window's: a host that joins relays has the room verbs, and http-upload
+  # needs a network the host allows (--net-allow). The window says what is missing.
+  - { name: relay-open, optional: true }
+  - { name: relay-close, optional: true }
+  - { name: room-call, optional: true }
+  - { name: room-call-async, optional: true }
+  - { name: room-call-opts, optional: true }
+  - { name: http-upload, optional: true }
+  - { name: http-request, optional: true }   # its tests' upload
 
 # Python, where a scripting host runs the block (ariglx, arix, ariglx-web): the console (View > Dev
 # tools > Python console) and the extensions. python/arirov/__init__.py is the package extensions
@@ -164,6 +174,22 @@ state:
       # stopped, only started again when the view moves).
       "10": { name: Raycast, keys: graphics.root.children.render.children.volren.raycast, request: "" }
       "11": { name: HLS Surface, keys: hls_surface, request: "" }
+  # The Shared session window (File > Shared session...): arirov's server, a room on an arisrvx
+  # relay. share.url and share.name are set by init when nothing set them (a page's config passes
+  # --set share.url=wss://...), so they are not here.
+  share:
+    handle: ""                     # the link's handle (relay-open); "" while not connected
+    status: "Not connected."
+    me: { guest: "", role: "", verified: 0 }   # rov_whoami's answer
+    sets: { count: 0 }             # the room's datasets: id, name, kind, size, owner
+    selected: ""                   # the selected dataset's id
+    people: { count: 0 }           # who is in the room: pid, name, guest, role
+    person: ""                     # the selected person's pid
+    follow: 0                      # 1: the room's view is this one's, both ways
+    follow_camera: ""              # the pid whose camera the main view follows; "" for none
+    upload: { busy: 0, progress: 0, name: "" }
+    want: ""                       # a dataset loading from the room, made current once it is read
+    ui: { uploading: "0", can_upload: "0", can_remove: "0", can_follow: "0" }   # share-tick's
   # The filters put each result in their output dataset once its job ends (the component's Apply
   # when done box, which seeds this only once its window has drawn).
   volume_filters: { apply: 1 }
@@ -190,6 +216,7 @@ state:
     tile_panel: { open: 0 }
     skeleton_panel: { open: 0 }
     jobs: { open: 0 }
+    shared_session: { open: 0 }
     processes: { open: 0 }
     py_console: { open: 0 }
     state_inspector: { open: 0 }
@@ -204,6 +231,10 @@ init: |
   ; in its config's args.
   (if (state-exists "argv")
       (for uri (state-data-get "argv") (if (!= uri "") (arirov-load uri))))
+  ; arirov's own server, unless something set another (a page's config: --set share.url=wss://...).
+  (if (= (or (state-get "share.url") "") "")
+      (state-set "share.url" "grpcs://paladin.sublevels.net:7710") #f)
+  (if (is-null (state-get "share.name")) (state-set "share.name" "") #f)
 
 on_tick: |
   (volume-filters-step "volume_filters" "vf_out")
@@ -216,6 +247,7 @@ on_tick: |
   (state-inspector-step "state_inspector")
   (exec-console-step "exec_console")
   (arirov-tick)
+  (share-tick)
   (hls-surface-show "hls_surface" "hls")
 
 functions: |
@@ -565,6 +597,438 @@ functions: |
                 (if (> (string.length v) 60) (set v (str-concat (string.substring v 0 57) "...")) #f)
                 (state-set (str-concat "app.outputs." c ".name") (str-concat c ": " v)))))))
 
+  ; ---- the Shared session window: arirov's server ----------------------------------------------
+  ; arirov's server (share/arirov/server/README.md) is the room arirov on an arisrvx relay.
+  ; Connect opens a link to it (relay-open) that takes this document's room-calls and mirrors the
+  ; server's namespace under rov: rov.datasets, rov.guests and rov.view. share.handle is the
+  ; link's handle; where it stands is at relays.<handle>. Connect, Upload, Remove and the role
+  ; calls wait for their answers, so they run from buttons; on_tick (share-tick) only reads the
+  ; mirror and writes keys, and sends the view with room-call-async, whose answers nobody waits for.
+  (defun share-say (text) (state-set "share.status" text))
+  ; A key's value as text: a string as it is (str would quote it), anything else printed.
+  (defun share-text (v) (if (is-null v) "" (str-concat v)))
+  (defun share-attr (d k dflt) (try (get-attr d k) (catch (e) dflt)))
+  (defun share-on (key)
+    (set v (share-text (state-get key)))
+    (or (= v "1") (= v "true") (= v "#t") (= v "True")))
+  (defun share-linked () (!= (or (state-get "share.handle") "") ""))
+  (defun share-link (f) (state-get (str-concat "relays." (state-get "share.handle") "." f)))
+  (defun share-joined () (and (share-linked) (= (share-link "state") "joined")))
+  (defun share-pid () (if (share-linked) (or (share-link "pid") "") ""))
+  ; A person in the room, as the server publishes them (rov.people.<pid>): a document can't write
+  ; the room's participant tree, so each client is there by its calls (share-tick's rov_here).
+  (defun share-peer (pid f) (str-concat "rov.people." pid "." f))
+  ; For the window's tests: what the window and its link hold (a failure's message), a bounded
+  ; wait for PRED (a function of no arguments), and a step on the host's standard output, so a run
+  ; that stops shows where.
+  (defun share-names (key) (if (state-exists key) (state-child-names key) (list)))
+  (defun share-diag ()
+    (str-concat "status: " (share-text (state-get "share.status"))
+                "; link: " (if (share-linked)
+                               (str-concat (share-text (share-link "state")) " "
+                                           (share-text (share-link "error")))
+                               "none")
+                "; rov.status: " (share-text (state-get "rov.status"))
+                "; rov.datasets: " (json-encode (share-names "rov.datasets"))
+                "; rov.people: " (json-encode (share-names "rov.people"))
+                "; rows: " (share-text (state-get "share.sets.count")) " datasets, "
+                (share-text (state-get "share.people.count")) " people"))
+  (defun share-await (what pred secs)
+    (set until (+ (time-now) secs))
+    (while (and (not (apply pred (list))) (< (time-now) until)) (sleep 0.05))
+    (assert (apply pred (list)) (str-concat "waited " (str secs) " s for " what "; " (share-diag))))
+  (defun share-step (what) (print (str-concat "share test: " what)))
+  (defun share-me () (or (state-get "share.me.pid") ""))
+  (defun share-role () (or (state-get "share.me.role") ""))
+  (defun share-contributes () (or (= (share-role) "contributor") (= (share-role) "admin")))
+  ; The name the others see: share.name, else guest.
+  ; The name typed in the window ("" when none), and the one the link joins as. The server is told
+  ; only a typed one; without it, it goes by the relay's name for this client (guest-xxxx).
+  (defun share-typed-name () (string.trim (share-text (state-get "share.name"))))
+  (defun share-name ()
+    (set n (share-typed-name))
+    (if (= n "") "guest" n))
+
+  ; Connect: open the link, wait for the relay to join it (20 s at most), then ask the server who
+  ; this device is (rov_whoami: its guest id, role and whether the relay verified its key).
+  (defun share-connect ()
+    (if (or (share-linked) (not (has? "relay-open")))
+        (if (share-linked) #f (share-say "This host does not join relays: run arirov in ariglx."))
+        (begin
+          (set url (string.trim (share-text (state-get "share.url"))))
+          (set h (try (relay-open url (dict "room" "arirov" "name" (share-name)
+                                            "subscribe" (list "rov")))
+                      (catch (e) (begin (share-say (str-concat "Could not connect to " url ": "
+                                                               (get-attr e "message")))
+                                        ""))))
+          (if (= h "") #f
+              (begin
+                (state-set "share.handle" h)
+                (state-set "share.seen" "")
+                (share-say (str-concat "Connecting to " url "..."))
+                (set n 0)
+                (while (and (< n 400) (= (share-link "state") "connecting"))
+                  (sleep 0.05)
+                  (set n (+ n 1)))
+                (if (share-joined)
+                    (share-whoami)
+                    (begin
+                      (share-say (str-concat "Could not join " url ": "
+                                             (or (share-link "error") (share-link "state")
+                                                 "no answer")))
+                      (share-disconnect-quietly))))))))
+  (defun share-whoami ()
+    (try
+      (begin
+        (set me (room-call "rov_whoami" (dict "name" (share-typed-name))))
+        (state-set "share.me.guest" (share-attr me "guest" ""))
+        (state-set "share.me.role" (share-attr me "role" ""))
+        (state-set "share.me.verified" (if (share-attr me "verified" #f) 1 0))
+        (state-set "share.me.pid" (or (share-attr me "pid" "") (share-pid)))
+        (state-set "share.me.name" (or (share-attr me "name" "") (share-name)))
+        (state-set "share.here_at" (str (time-now)))
+        (share-say (if (share-attr me "verified" #f)
+                       (str-concat "Joined as " (state-get "share.me.name") " ("
+                                   (share-attr me "guest" "")
+                                   ", " (share-attr me "role" "") ").")
+                       (str-concat "Joined, but the relay did not verify this device: you may"
+                                   " load and follow, not upload."))))
+      (catch (e) (share-say (str-concat "Joined, but the server did not answer: "
+                                        (get-attr e "message"))))))
+  (defun share-disconnect-quietly ()
+    ; The server takes this client out of rov.people at once, rather than when it notices.
+    (if (and (share-joined) (!= (share-me) "") (has? "room-call-opts"))
+        (try (room-call-opts (dict "timeout" 2) "rov_bye") (catch (e) #f)) #f)
+    (if (share-linked) (relay-close (state-get "share.handle")) #f)
+    (state-set "share.handle" "")
+    (state-set "share.me.guest" "")
+    (state-set "share.me.role" "")
+    (state-set "share.me.verified" 0)
+    (state-set "share.me.pid" "")
+    (state-set "share.me.name" "")
+    (state-set "share.follow_camera" "")
+    ; The room's tables go with it: rov keeps what it last held, which is no longer the room.
+    (for table (list "sets" "people")
+      (state-delete (str-concat "share." table))
+      (state-set (str-concat "share." table ".count") "0")
+      (state-set (str-concat "share." table "_of") ""))
+    (state-set "share.selected" "")
+    (state-set "share.person" ""))
+  (defun share-disconnect ()
+    (share-disconnect-quietly)
+    (share-say "Not connected."))
+
+  ; ---- the room's datasets ----------------------------------------------------------------------
+  (defun share-set (i f) (state-get (str-concat "share.sets." i "." f)))
+  (defun share-ds (id f) (state-get (str-concat "rov.datasets." id "." f)))
+  ; The row of the room's dataset ID, or -1.
+  (defun share-row-of (id)
+    (set found -1)
+    (for i (range (int (or (state-get "share.sets.count") "0")))
+      (if (= (share-set i "id") id) (set found i) #f))
+    found)
+  ; A size in bytes, as people read it.
+  (defun share-size (b)
+    (set b (float (or b 0)))
+    (if (< b 1024) (str-concat (str (int b)) " B")
+        (if (< b 1048576) (str-concat (str (/ (math.round (/ b 102.4)) 10.0)) " KB")
+            (if (< b 1073741824) (str-concat (str (/ (math.round (/ b 104857.6)) 10.0)) " MB")
+                (str-concat (str (/ (math.round (/ b 107374182.4)) 10.0)) " GB")))))
+  ; The rows again, when the server's list changed: share.sets.<i>.{id, name, kind, size, owner}.
+  (defun share-sets-refresh ()
+    (set ids (if (state-exists "rov.datasets") (state-child-names "rov.datasets") (list)))
+    (set at "")
+    (for id ids (set at (str-concat at id "=" (or (share-ds id "name") "") ";")))
+    (if (= at (or (state-get "share.sets_of") "")) #f
+        (begin
+          (state-set "share.sets_of" at)
+          (state-delete "share.sets")
+          (set i 0)
+          (for id ids
+            (set row (str-concat "share.sets." i))
+            (state-set (str-concat row ".id") id)
+            (state-set (str-concat row ".name") (or (share-ds id "name") ""))
+            (state-set (str-concat row ".kind") (or (share-ds id "kind") ""))
+            (state-set (str-concat row ".size") (share-size (share-ds id "size")))
+            (state-set (str-concat row ".owner") (or (share-ds id "owner_name") ""))
+            (set i (+ i 1)))
+          (state-set "share.sets.count" (str i))
+          (if (and (!= (or (state-get "share.selected") "") "")
+                   (not (state-exists (str-concat "rov.datasets." (state-get "share.selected")))))
+              (state-set "share.selected" "")
+              #f))))
+  ; The room's dataset ID, loaded into a new slot from the server (its url), and made current
+  ; once it is read (share-tick). It is loaded once: again, its slot is made current.
+  (defun share-load (id)
+    (set slot (or (state-get (str-concat "share.slot." id)) ""))
+    (if (and (!= slot "") (>= (arirov-row-of slot) 0))
+        (arirov-make-current slot)
+        (if (= (or (share-ds id "url") "") "") #f
+            (begin
+              (set slot (arirov-load (share-ds id "url")))
+              (state-set (str-concat "share.slot." id) slot)
+              (state-set (str-concat "share.id." slot) id)
+              (state-set "share.want" slot)
+              (share-say (str-concat "Loading " (share-ds id "name") " from the server..."))))))
+  ; May this client remove the room's dataset ID? Its owner may, and an admin.
+  (defun share-may-remove (id)
+    (and (share-joined) (!= (or id "") "")
+         (or (= (share-role) "admin")
+             (and (= (share-role) "contributor")
+                  (= (share-ds id "owner") (state-get "share.me.guest"))))))
+  (defun share-remove (id)
+    ; Its name, before the call: by the time the call returns the room may have dropped it.
+    (set what (or (share-ds id "name") id))
+    (try (begin (room-call "rov_dataset_remove" (dict "id" id))
+                (share-say (str-concat "Removed " what " from the room.")))
+         (catch (e) (share-say (str-concat "Could not remove it: " (get-attr e "message"))))))
+  ; Upload...: a file the user picks, sent to the server in its chunks (rov_upload_begin's ticket
+  ; and chunk size), with its progress at share.upload.progress. The server checks the caps.
+  (defun share-upload ()
+    (if (has? "http-upload") (share-upload-picked)
+        (share-say "This host may not reach the server: start it with --net-allow ORIGIN.")))
+  (defun share-upload-picked ()
+    (set picked (file-pick (dict "title" "Upload to the room"
+                                 "accept" (list ".rawiv" ".rawv" ".mrc" ".map" ".vtk" ".off" ".ply"
+                                                ".raw" ".rawn" ".obj" ".stl" ".ser" ".cvcc"
+                                                ".contour" ".pdb" ".pqr"))))
+    (if (= (length picked) 0) #f
+        (begin
+          (set f (nth picked 0))
+          (set h (get-attr f "handle"))
+          (set name (get-attr f "name"))
+          (state-set "share.upload.name" name)
+          (state-set "share.upload.progress" 0)
+          (state-set "share.upload.busy" 1)
+          (share-say (str-concat "Uploading " name "..."))
+          (try
+            (begin
+              (set tk (room-call "rov_upload_begin" (dict "name" name "size" (get-attr f "size"))))
+              (set r (http-upload (get-attr tk "url") h
+                                  (dict "as" "chunks" "chunk_size" (get-attr tk "chunk_size")
+                                        "headers" (dict "X-Arirov-Ticket" (get-attr tk "ticket"))
+                                        "progress" "share.upload.progress")))
+              (if (share-attr r "done" #f)
+                  (share-say (str-concat "Uploaded " name "."))
+                  (begin
+                    (try (room-call "rov_upload_cancel" (dict "upload" (get-attr tk "upload")))
+                         (catch (e) #f))
+                    (share-say (str-concat "The upload of " name " failed: "
+                                           (share-text (share-attr r "error" "")) " "
+                                           (share-text (share-attr r "status" "")))))))
+            (catch (e) (share-say (str-concat "Could not upload " name ": "
+                                              (get-attr e "message")))))
+          (state-set "share.upload.busy" 0)
+          (file-forget h))))
+
+  ; ---- who is in the room -----------------------------------------------------------------------
+  ; share.people.<i>.{pid, name, guest, role}: who is in the room, as the server publishes them at
+  ; rov.people (each client is there by its calls), this one first.
+  (defun share-people-refresh ()
+    (set rows (list))
+    (for pid (if (state-exists "rov.people") (state-child-names "rov.people") (list))
+      (set rows (if (= pid (share-me)) (cons pid rows) (append rows pid))))
+    (set at (string.join rows ","))
+    (for pid rows (set at (str-concat at ";" (share-text (state-get (share-peer pid "name"))) ";"
+                                      (share-text (state-get (share-peer pid "guest"))) ";"
+                                      (share-text (state-get (share-peer pid "role"))))))
+    (if (= at (or (state-get "share.people_of") "")) #f
+        (begin
+          (state-set "share.people_of" at)
+          (state-delete "share.people")
+          (set i 0)
+          (for pid rows
+            (set row (str-concat "share.people." i))
+            (state-set (str-concat row ".pid") pid)
+            (state-set (str-concat row ".name")
+                       (str-concat (share-text (state-get (share-peer pid "name")))
+                                   (if (= pid (share-me)) " (you)" "")))
+            (state-set (str-concat row ".guest") (share-text (state-get (share-peer pid "guest"))))
+            (state-set (str-concat row ".role") (share-text (state-get (share-peer pid "role"))))
+            (set i (+ i 1)))
+          (state-set "share.people.count" (str i))
+          (if (and (!= (or (state-get "share.person") "") "")
+                   (not (state-exists (str-concat "rov.people." (state-get "share.person")))))
+              (state-set "share.person" "")
+              #f)))
+    ; An admin may change this client's role while it is in the room.
+    (set g (or (state-get "share.me.guest") ""))
+    (if (and (!= g "") (state-exists (str-concat "rov.guests." g ".role"))
+             (!= (state-get (str-concat "rov.guests." g ".role")) (share-role)))
+        (state-set "share.me.role" (state-get (str-concat "rov.guests." g ".role")))
+        #f))
+
+  ; ---- the shared view --------------------------------------------------------------------------
+  ; With Follow the room's view on, rov.view is this client's view, both ways: the room's
+  ; dataset, transfer function and planes are applied here when its rev moves, and a change here
+  ; is sent (rov_view_set, at most ten times a second). share.view.<field> is the value last
+  ; applied or sent, as this client writes it, so neither side sends back what it was given, and
+  ; for half a second after this client sends a field the room's older values of it are not
+  ; applied (a slider being dragged does not jump back to where it was a moment ago). The
+  ; planes go as fractions of the volume (0 the first plane, 1 the last), since a plane's number
+  ; depends on the volume.
+  (defun share-grid (f) (str-concat "graphics.root.children.grid.grid." f))
+  (defun share-tf-key () "graphics.root.children.render.transfer_function")
+  ; The volume's planes along AXIS (0 x, 1 y, 2 z), or 0 while there is none.
+  (defun share-planes (axis)
+    (set d (list))
+    (set dims (share-text (state-get (share-grid "info.dims"))))
+    (for w (string.split (string.replace (string.replace dims "," " ") "x" " ") " ")
+      (if (= w "") #f (append d w)))
+    (if (> (length d) axis) (try (int (nth d axis)) (catch (e) 0)) 0))
+  (defun share-axis (field) (nth (string.split field "_") 1))
+  (defun share-frac (x) (str (/ (math.round (* (float x) 10000)) 10000.0)))
+  ; This client's value of the view's FIELD, as it is sent; "" when it has none to send.
+  (defun share-local (field)
+    (if (= field "tf") (or (state-get (share-tf-key)) "")
+        (if (= field "dataset")
+            (if (!= (or (state-get "share.want") "") "") ""
+                (or (state-get (str-concat "share.id." (or (state-get "app.current.volume") "")))
+                    ""))
+            (begin
+              (set axis (if (= field "slice_x") 0 (if (= field "slice_y") 1 2)))
+              (set n (share-planes axis))
+              (set at (state-get (share-grid (str-concat "slice." (share-axis field)))))
+              (if (or (< n 2) (is-null at)) ""
+                  (share-frac (/ (float at) (- n 1))))))))
+  ; The room's value of FIELD, applied here; gives the value share-local will read back.
+  (defun share-apply (field v)
+    (if (= field "tf")
+        (if (= (share-text v) "") ""
+            (begin (state-set (share-tf-key) (share-text v)) (share-text v)))
+        (if (= field "dataset")
+            (begin (if (and (!= (share-text v) "") (state-exists (str-concat "rov.datasets." v)))
+                       (share-load v) #f)
+                   (share-text v))
+            (begin
+              (set axis (if (= field "slice_x") 0 (if (= field "slice_y") 1 2)))
+              (set n (share-planes axis))
+              (if (< n 2) ""
+                  (begin
+                    (set p (int (math.round (* (math.clamp (float v) 0 1) (- n 1)))))
+                    (state-set (share-grid (str-concat "slice." (share-axis field))) p)
+                    (share-frac (/ (float p) (- n 1)))))))))
+  (defun share-view-step ()
+    (set fields (list "dataset" "tf" "slice_x" "slice_y" "slice_z"))
+    (set rev (state-get "rov.view.rev"))
+    (if (is-null rev) #f
+        (if (!= (share-text rev) (or (state-get "share.seen") ""))
+            (begin
+              (state-set "share.seen" (share-text rev))
+              (for f fields
+                (set v (state-get (str-concat "rov.view." f)))
+                (set sent (float (or (state-get (str-concat "share.sent_at." f)) "0")))
+                (if (or (is-null v) (< (- (time-now) sent) 0.5)) #f
+                    (state-set (str-concat "share.view." f) (share-apply f v)))))
+            (if (and (share-contributes)
+                     (>= (- (time-now) (float (or (state-get "share.sent_at") "0"))) 0.1))
+                (for f fields
+                  (set mine (share-local f))
+                  (if (and (!= mine "") (!= mine (or (state-get (str-concat "share.view." f)) "")))
+                      (begin
+                        (state-set (str-concat "share.view." f) mine)
+                        (state-set "share.sent_at" (str (time-now)))
+                        (state-set (str-concat "share.sent_at." f) (str (time-now)))
+                        (room-call-async "rov_view_set"
+                                         (dict "field" f
+                                               "value" (if (string.starts-with f "slice")
+                                                           (float mine) mine))))
+                      #f))
+                #f))))
+
+  ; ---- cameras ----------------------------------------------------------------------------------
+  ; Each client sends its main camera's orbit to the server (rov_camera_set, at most five times a
+  ; second, when it moved), which publishes it at rov.people.<pid>.camera; Follow camera copies the
+  ; picked person's into this one's.
+  (defun share-orbit () (list "center.x" "center.y" "center.z" "distance" "azimuth" "elevation"))
+  (defun share-cam (k) (str-concat "viewers.main.camera.orbit." k))
+  ; The server's name for orbit key K.
+  (defun share-cam-field (k)
+    (if (= k "center.x") "cx" (if (= k "center.y") "cy" (if (= k "center.z") "cz" k))))
+  (defun share-camera-step ()
+    (if (>= (- (time-now) (float (or (state-get "share.camera_at") "0"))) 0.2)
+        (begin
+          (set moved #f)
+          (set args (dict))
+          (for k (share-orbit)
+            (set v (state-get (share-cam k)))
+            (if (is-null v) #f
+                (begin
+                  (set-attr args (share-cam-field k) (float v))
+                  (if (!= (share-text v) (share-sent k)) (set moved #t) #f))))
+          (if (and moved (> (length args) 0))
+              (begin
+                (state-set "share.camera_at" (str (time-now)))
+                (for k (share-orbit) (share-sent-now k))
+                (room-call-async "rov_camera_set" args))
+              #f))
+        #f)
+    (set lead (or (state-get "share.follow_camera") ""))
+    (if (or (= lead "") (= lead (share-me))) #f
+        (if (not (state-exists (str-concat "rov.people." lead)))
+            (begin (state-set "share.follow_camera" "")
+                   (share-say "The person you followed left the room."))
+            (for k (share-orbit)
+              (set v (state-get (share-peer lead (str-concat "camera." (share-cam-field k)))))
+              (set here (state-get (share-cam k)))
+              (if (and (not (is-null v)) (or (is-null here) (!= (float v) (float here))))
+                  (begin
+                    (state-set (share-cam k) (float v))
+                    ; What came from the room isn't sent back as this client's own move.
+                    (share-sent-now k))
+                  #f)))))
+  ; Orbit key K as last sent to the server, and its value now noted as sent.
+  (defun share-sent (k) (share-text (state-get (str-concat "share.cam_sent." k))))
+  (defun share-sent-now (k)
+    (state-set (str-concat "share.cam_sent." k) (share-text (state-get (share-cam k)))))
+
+  (defun share-tick ()
+    (if (not (share-linked)) #f
+        (begin
+          (set st (or (share-link "state") ""))
+          (if (or (= st "ended") (= st "closed"))
+              (begin
+                (share-say (str-concat "Disconnected: " (or (share-link "error") st)))
+                (share-disconnect-quietly))
+              (if (and (= st "joined") (!= (share-role) ""))
+                  (begin
+                    (share-sets-refresh)
+                    (share-people-refresh)
+                    (set again (str-concat (if (share-on "share.follow") "1" "0") ":"
+                                           (share-text (state-get (share-grid "info.dims")))))
+                    (if (!= again (or (state-get "share.follow_of") ""))
+                        (begin (state-set "share.follow_of" again) (state-set "share.seen" ""))
+                        #f)
+                    (if (share-on "share.follow") (share-view-step) #f)
+                    (share-camera-step)
+                    (if (>= (- (time-now) (float (or (state-get "share.here_at") "0"))) 5.0)
+                        (begin (state-set "share.here_at" (str (time-now)))
+                               (room-call-async "rov_here" (dict "name" (share-typed-name))))
+                        #f))
+                  #f))))
+    ; A dataset loaded from the room is made current once it is read.
+    (set want (or (state-get "share.want") ""))
+    (if (and (!= want "") (!= (arirov-kind want) ""))
+        (begin
+          (state-set "share.want" "")
+          (set what (or (share-ds (or (state-get (str-concat "share.id." want)) "") "name") want))
+          (if (= (arirov-kind want) "error")
+              (share-say (str-concat "Could not read " what ": the Data window says why."))
+              (begin (arirov-make-current want)
+                     (share-say (str-concat "Opened " what " from the room.")))))
+        #f)
+    (set busy (share-on "share.upload.busy"))
+    (set person (or (state-get "share.person") ""))
+    (share-ui "uploading" busy)
+    (share-ui "can_upload" (and (share-joined) (share-contributes) (not busy)))
+    (share-ui "can_remove" (share-may-remove (state-get "share.selected")))
+    (share-ui "can_follow" (and (share-joined) (!= person "") (!= person (share-me)))))
+  ; share.ui.NAME, "1" or "0", written when it changes.
+  (defun share-ui (name on)
+    (set v (if on "1" "0"))
+    (if (!= (state-get (str-concat "share.ui." name)) v) (state-set (str-concat "share.ui." name) v)
+        #f))
+
   ; ---- the Jobs window --------------------------------------------------------------------------
   ; Stop the job in row I of app.jobs: a -start job by its pid, a node's work by its request key.
   (defun arirov-stop (i)
@@ -585,6 +1049,9 @@ menubar:
       - menu_item: Close
         enabled_when: (!= (state-get "app.selected") "")
         on: (arirov-close (state-get "app.selected"))
+      - separator
+      - menu_item: Shared session...
+        bind: tree.shared_session.open
       - separator
       - menu_item: Quit
         on: quit
@@ -920,6 +1387,112 @@ windows:
   # Every tool's job, a row each: its progress, its status, and Stop. A -start job's keys are under
   # its prefix (job_keys: busy, stoppable, status, progress, phase, pid); a node's work under its
   # request's base, stopped by writing "stop" to its request key.
+  # ---- the Shared session window: arirov's server ----------------------------------------------
+  # Connect joins the server's room (share-connect); the tables are the room's datasets and the
+  # people in it. A contributor uploads and removes their own datasets; everyone loads them. A
+  # widget's expressions see only the DSL's own verbs, not the document's functions, so
+  # share-tick writes what the buttons may do under share.ui.
+  - window: Shared session
+    id: shared_session
+    pos: [440, 40]
+    size: [560, 560]
+    closable: true
+    children:
+      - input_text: Server
+        bind: share.url
+        enabled_when: (= (or (state-get "share.handle") "") "")
+        tooltip: "arirov's server's relay: grpcs://HOST:PORT natively, wss://HOST/PATH in a browser"
+      - input_text: Your name
+        bind: share.name
+        enabled_when: (= (or (state-get "share.handle") "") "")
+        tooltip: "the name the others in the room see"
+      - type: group
+        layout: { kind: horizontal }
+        children:
+          - button: Connect
+            on: (share-connect)
+            enabled_when: (= (or (state-get "share.handle") "") "")
+          - button: Disconnect
+            on: (share-disconnect)
+            enabled_when: (!= (or (state-get "share.handle") "") "")
+          - checkbox: Follow the room's view
+            bind: share.follow
+            tooltip: "the room's dataset, transfer function and planes are this view's, both ways"
+      - text: ""
+        bind: share.status
+      - separator
+      - text: Datasets in the room
+      - type: table
+        id: share_sets
+        rows: share.sets.count
+        select: single
+        selection: share.selected
+        row_key: share.sets.{i}.id
+        on_activate: (share-load (get-attr event "key"))
+        borders: { show: inner }
+        columns:
+          - { label: name, width: 190 }
+          - { label: kind, width: 70 }
+          - { label: size, width: 70 }
+          - { label: from, width: 120 }
+        cells:
+          - text: ""
+            bind: share.sets.{i}.name
+          - text: ""
+            bind: share.sets.{i}.kind
+          - text: ""
+            bind: share.sets.{i}.size
+          - text: ""
+            bind: share.sets.{i}.owner
+      - type: group
+        layout: { kind: horizontal }
+        children:
+          - button: Load
+            on: (share-load (state-get "share.selected"))
+            enabled_when: (!= (or (state-get "share.selected") "") "")
+            tooltip: "open it here from the server, and make it current"
+          - button: Upload...
+            on: (share-upload)
+            enabled_when: (= (state-get "share.ui.can_upload") "1")
+          - button: Remove
+            on: (share-remove (state-get "share.selected"))
+            enabled_when: (= (state-get "share.ui.can_remove") "1")
+            tooltip: "take it out of the room (yours, or any as an admin)"
+      - progress: ""
+        bind: share.upload.progress
+        hi: 1
+        overlay: (state-get "share.upload.name")
+        visible_when: (= (state-get "share.ui.uploading") "1")
+      - separator
+      - text: People
+      - type: table
+        id: share_people
+        rows: share.people.count
+        select: single
+        selection: share.person
+        row_key: share.people.{i}.pid
+        borders: { show: inner }
+        columns:
+          - { label: name, width: 190 }
+          - { label: guest, width: 170 }
+          - { label: role, width: 90 }
+        cells:
+          - text: ""
+            bind: share.people.{i}.name
+          - text: ""
+            bind: share.people.{i}.guest
+          - text: ""
+            bind: share.people.{i}.role
+      - type: group
+        layout: { kind: horizontal }
+        children:
+          - button: Follow camera
+            on: (state-set "share.follow_camera" (state-get "share.person"))
+            enabled_when: (= (state-get "share.ui.can_follow") "1")
+            tooltip: "the main view's camera follows theirs"
+          - button: Stop following
+            on: (state-set "share.follow_camera" "")
+            enabled_when: (!= (or (state-get "share.follow_camera") "") "")
   - window: Jobs
     id: jobs
     pos: [440, 520]
@@ -1088,3 +1661,136 @@ tests:
     (set level (+ (nth d 0) (* at (- (nth d 1) (nth d 0)))))
     (set iso (float (state-get "hls_surface.info.isovalue")))
     (assert (< (math.abs (- level iso)) 1e-6) (str-concat "the surface at " (str level)))
+  # The Shared session window against arirov's server on loopback (tests/arirov/run.sh, 8): run
+  # with --set share.test=1, share.url naming the relay, --net-allow the server's HTTP origin and a
+  # device key the relay verifies. Without share.test each of these passes at once.
+  share_a_connect: |
+    (if (= (or (state-get "share.test") "") "") #t
+        (begin
+          (share-step "a: connect")
+          (state-set "share.name" "arirov test")
+          (share-connect)
+          (share-step (str-concat "a: " (share-diag)))
+          (assert (share-joined) (state-get "share.status"))
+          (assert (= (state-get "share.me.role") "contributor") (state-get "share.status"))
+          (assert (string.starts-with (state-get "share.me.guest") "g") (state-get "share.status"))
+          (assert (string.starts-with (share-pid) "arirov_test_") (share-pid))
+          ; The server knows this client by the link's participant id.
+          (assert (= (state-get "share.me.pid") (share-pid)) (state-get "share.me.pid"))
+          (assert (= (state-get "share.status")
+                     (str-concat "Joined as arirov test (" (state-get "share.me.guest")
+                                 ", contributor)."))
+                  (state-get "share.status"))
+          (share-await "rov.status up" (lambda () (= (state-get "rov.status") "up")) 20)
+          ; The people table: this client, as the server publishes it.
+          (share-await "this client in the people table"
+                       (lambda () (>= (int (or (state-get "share.people.count") "0")) 1)) 20)
+          (assert (= (state-get "share.people.0.name") "arirov test (you)")
+                  (state-get "share.people.0.name"))
+          (assert (= (state-get "share.people.0.guest") (state-get "share.me.guest")))
+          (assert (= (state-get "share.people.0.role") "contributor")
+                  (state-get "share.people.0.role"))
+          ; A second Connect while connected does nothing.
+          (set h (state-get "share.handle"))
+          (share-connect)
+          (assert (= (state-get "share.handle") h))
+          (share-step "a: done")))
+  share_b_push_load_remove: |
+    (if (= (or (state-get "share.test") "") "") #t
+        (begin
+          ; tests/arirov/data/tet.off, sent as Upload... sends a picked file's chunks.
+          (set body (str-concat "OFF\n4 4 0\n0 0 0\n1 0 0\n0 1 0\n0 0 1\n"
+                                "3 0 2 1\n3 0 1 3\n3 0 3 2\n3 1 2 3\n"))
+          (share-step "b: rov_upload_begin")
+          (set tk (room-call "rov_upload_begin"
+                             (dict "name" "tet.off" "size" (string.byte-length body))))
+          (share-step (str-concat "b: PATCH " (get-attr tk "url")))
+          (set r (http-request "PATCH" (get-attr tk "url")
+                               (dict "body" body
+                                     "headers" (dict "X-Arirov-Ticket" (get-attr tk "ticket")
+                                                     "Upload-Offset" "0"))))
+          (share-step (str-concat "b: PATCH answered " (str (get-attr r "status"))))
+          (assert (= (get-attr r "status") 200) r)
+          (set id (get-attr (json-parse (get-attr r "body")) "id"))
+          ; Its row in the window, then loaded from the server into a dataset of its own.
+          (share-await (str-concat "the row of " id) (lambda () (>= (share-row-of id) 0)) 20)
+          (set row (str-concat "share.sets." (share-row-of id)))
+          (assert (= (state-get (str-concat row ".name")) "tet.off"))
+          (assert (= (state-get (str-concat row ".kind")) "geometry"))
+          (assert (= (state-get (str-concat row ".size")) "66 B")
+                  (state-get (str-concat row ".size")))
+          (assert (= (state-get (str-concat row ".owner")) "arirov test"))
+          (assert (share-may-remove id) "its uploader may remove it")
+          (share-step (str-concat "b: load " (share-text (share-ds id "url"))))
+          (share-load id)
+          (set slot (state-get (str-concat "share.slot." id)))
+          (assert (not (is-null slot)) (str-concat "no slot for " id "; " (share-diag)))
+          (share-await (str-concat slot " read") (lambda () (!= (arirov-kind slot) "")) 30)
+          (assert (= (arirov-kind slot) "geometry") (state-get (str-concat "data." slot ".error")))
+          (assert (= (arirov-name slot) "tet") (arirov-name slot))
+          (share-await (str-concat slot " current")
+                       (lambda () (= (state-get "app.current.geometry") slot)) 20)
+          (assert (= (state-get "share.status") "Opened tet.off from the room.")
+                  (state-get "share.status"))
+          ; Loading it again makes the same dataset current, rather than reading it again.
+          (set rows (arirov-count))
+          (share-load id)
+          (assert (= (arirov-count) rows))
+          (share-step "b: remove")
+          (share-remove id)
+          (share-await (str-concat id "'s row gone") (lambda () (< (share-row-of id) 0)) 20)
+          (assert (= (state-get "share.status") "Removed tet.off from the room.")
+                  (state-get "share.status"))
+          (share-step "b: done")))
+  share_c_follow_the_view: |
+    (if (= (or (state-get "share.test") "") "") #t
+        (begin
+          (share-step "c: a volume of its own")
+          ; A volume of this client's own: a 16^3 distance field of the bunny.
+          (set k (arirov-new-slot))
+          (data-generate (str-concat "d" k) "sdf"
+                         "{\"mesh\": \"stanford.bunny\", \"dim\": 16, \"fit\": {\"height\": 60}}")
+          (set slot (arirov-add-row k "bunny field" "" "1"))
+          (share-await (str-concat slot " current")
+                       (lambda () (= (state-get "app.current.volume") slot)) 60)
+          (share-await "the volume grid's planes" (lambda () (>= (share-planes 2) 2)) 30)
+          (set n (share-planes 2))
+          (share-step "c: follow the room's view")
+          (state-set "share.follow" 1)
+          ; The room's planes come here: Z at its first plane.
+          (room-call "rov_view_set" (dict "field" "slice_z" "value" 0.0))
+          (share-await "the room's Z plane here"
+                       (lambda () (= (share-text (state-get (share-grid "slice.z"))) "0")) 20)
+          ; And this client's go to the room: Z at its last, 1 as a fraction.
+          (state-set (share-grid "slice.z") (- n 1))
+          (share-await "this Z plane in the room"
+                       (lambda () (= (float (or (state-get "rov.view.slice_z") -1)) 1.0)) 20)
+          ; Its transfer function too: the room had none, so this one's went there.
+          (share-await "this transfer function in the room"
+                       (lambda () (= (or (state-get "rov.view.tf") "") (state-get (share-tf-key))))
+                       20)
+          ; A volume not from the room is never sent as the room's dataset.
+          (assert (= (or (state-get "rov.view.dataset") "") "") (state-get "rov.view.dataset"))
+          (state-set "share.follow" 0)
+          ; This client's camera goes to the server, at rov.people.<pid> for the others to follow.
+          (share-step "c: this camera to the server")
+          (state-set (share-cam "distance") 123.5)
+          (share-await "this camera at the server"
+                       (lambda ()
+                         (= (float (or (state-get (share-peer (share-me) "camera.distance")) -1))
+                            123.5))
+                       20)
+          (share-step "c: done")))
+  share_d_disconnect: |
+    (if (= (or (state-get "share.test") "") "") #t
+        (begin
+          (share-step "d: disconnect")
+          (set h (state-get "share.handle"))
+          (share-disconnect)
+          (assert (= (state-get "share.handle") ""))
+          (assert (= (state-get "share.status") "Not connected."))
+          (assert (= (state-get "share.me.role") ""))
+          (assert (= (state-get "share.people.count") "0") (state-get "share.people.count"))
+          (assert (= (state-get "share.sets.count") "0") (state-get "share.sets.count"))
+          (assert (= (state-get (str-concat "relays." h ".state")) "closed")
+                  (state-get (str-concat "relays." h ".state")))))

@@ -12,23 +12,29 @@ It lives here, beside the legacy VolumeRover2 and volrover3 it replaces, until i
 (libcvc's [apps roadmap](https://github.com/transfix/libcvc/blob/master/docs/roadmap/VOLROVER-TEXMOL-APPS-ROADMAP.md),
 §5 and §9 item 2). It is built the way [nicotina](https://github.com/cy-pca/nicotina) is.
 
-> **Status: AR1 part 1.** It needs libcvc 4.0.20 or newer (`meta.min_libcvc`): `data-new`,
+> **Status: AR1 part 1.** It needs libcvc 4.0.23 or newer (`meta.min_libcvc`): `data-new`,
 > `data-close`, the mesh encoder and optional `python:` blocks came in transfix/libcvc#1755, the
 > HLS Surface dialog in transfix/libcvc#1816, and the shared, fitted transfer function
 > (`follow:`, `fit_opacity:`, volume_grid's `tf_window`) in transfix/libcvc#1899, with the
-> fitted opacity's table sized for VTK in transfix/libcvc#1928.
+> fitted opacity's table sized for VTK in transfix/libcvc#1928. The Shared session window's link
+> to arirov's server takes its room-calls and mirrors its namespace (`relay-open`'s `calls` and
+> `subscribe`, transfix/libcvc#1997).
 
 ## Running it
 
 ```bash
-cvcpkg install ariglx                # libcvc 4.0.20 or newer
+cvcpkg install ariglx                # libcvc 4.0.23 or newer
 bin/arirov                           # a window: ariglx run share/arirov/main.ari
 bin/arirov -- vh4.rawiv head.off     # with datasets open (files, or https:// with --net-allow)
 bin/arirov --no-python               # the stock arigl: no Python console, extensions or programs
 bin/arirov --terminal                # drawn in the terminal
 bin/arirov --app myapp.py            # a Python program in arirov's context
 ARIROV_ARIGL=~/libcvc/build/bin/ariglx bin/arirov    # a libcvc build
+ARIROV_SERVER_ORIGIN=https://example.org bin/arirov  # another server's datasets (none: no grant)
 ```
+
+The launcher passes `--net-allow https://paladin.sublevels.net`, so File > Shared session... can
+load and upload arirov's server's datasets.
 
 **From a release.** Each VolumeRover release (a `v*` tag) has arirov's archives beside its other
 packages, `arirov-VERSION-PLATFORM-ARCH` (`.tar.gz` on Linux, `.zip` on macOS and Windows), for
@@ -49,6 +55,9 @@ documents, the package and the launcher beside ariglx. On Windows the launcher i
 **In a browser:** https://transfix.github.io/volrover/ runs arirov in ariglx-web, with the datasets
 libcvc's demos use (VolRover's `vh4.rawiv` CT and TexMol's `head.off`) open.
 `.github/workflows/arirov-pages.yml` builds it (`ci/arirov/pages.sh`) and deploys it from master.
+The page's config points the Shared session window at the server's WebSocket
+(`--set share.url=wss://paladin.sublevels.net/arirov-ws`), grants its origin, and gives the page
+a device key of its own, so each browser is the same guest on each visit.
 
 ## Python: extensions and programs
 
@@ -123,6 +132,25 @@ key, shown), `arirov.open_dataset(uri)`, `arirov.status(text)`, `arirov.loaded` 
   dialog, libcvc's `cvc::hls_surface`) takes the current geometry's points; its volume is a new
   dataset, and the main view draws the last one as its isosurface, at the level its run found, in
   place of the geometry. A Jobs window lists every tool's progress, with Stop.
+- **A shared session.** File > Shared session... joins arirov's server
+  ([`server/`](server/README.md), on arisrvx at paladin.sublevels.net), a room where people share
+  datasets and a view:
+  - **Connect** opens a link to the server's relay (`relay-open` with `calls` and `subscribe`):
+    `grpcs://paladin.sublevels.net:7710` natively, the page's `wss://` in a browser. The relay
+    verifies the device's key, and the server knows it as a guest, `g` and 16 hex digits, the
+    same on each visit. The window says the guest id and role.
+  - **Datasets in the room**: name, kind, size and who uploaded it. **Load** (or a double-click)
+    opens one here from the server and makes it current. **Upload...** sends a file the user picks,
+    in chunks, with a progress bar; **Remove** takes out one's own (an admin's: any). The server
+    checks the caps (2 GB a file, 10 GB in all).
+  - **People**: everyone in the room, with their guest id and role. **Follow camera** makes the
+    main view's camera follow theirs: each client sends its camera's orbit to the server, which
+    publishes it with the people.
+  - **Follow the room's view**: the room's dataset, transfer function and volume grid planes are
+    this view's, both ways. A change here is sent at most ten times a second, and the planes go as
+    fractions of the volume.
+  - A viewer (an unverified device, or a guest an admin made one) loads and follows; a contributor
+    (every verified guest, by default) also uploads and changes the shared view.
 
 ## Tests
 
@@ -132,7 +160,8 @@ with `ci/arirov/install-hosts.sh`):
 - the launcher, from the checkout and from a prefix the recipe's `build.sh` installed into;
 - the `arirov` package against a stand-in host (`tests/arirov/test_arirov_package.py`, no
   Ariadne host needed);
-- `ariglx check`: it loads with no warning;
+- `ariglx check`: it loads with no warning but the Shared session window's optional verbs, which
+  `check` doesn't attach (`run` and `test` do);
 - `ariglx snapshot --terminal`: the menu bar and the data browser as text;
 - Python in the host: an extension (`tests/arirov/ext_probe.py`, through `ARIROV_EXTENSIONS`) and
   a program (`tests/arirov/app_probe.py`, as `--app` runs it) each run in arirov's context (the
@@ -140,7 +169,11 @@ with `ci/arirov/install-hosts.sh`):
 - `ariglx snapshot --png`: the main window against `tests/arirov/golden/arirov.png`, with libcvc's
   tolerance for its goldens (`tests/arirov/png_compare.py`);
 - `ariglx test`: `main.ari`'s `tests:` block, each a tool's scripted run on data the test makes
-  (Tools > HLS Surface on the built-in bunny), offscreen where there is a display.
+  (Tools > HLS Surface on the built-in bunny), offscreen where there is a display;
+- the server: its tests under arisrvx's Python, `arisrvx check`, and with the server on loopback,
+  a client end to end (`server/tests/e2e_client.ari`) and `main.ari`'s Shared session tests
+  (`share_*`, run with `--set share.test=1`): connect, the tables, a dataset uploaded, loaded from
+  the room and removed, the planes and the transfer function both ways, and the camera.
 
 While the newest ariglx on cvcpkg.org has a libcvc older than `meta.min_libcvc`, the workflow runs
 only the launcher, recipe and package tests and marks the others skipped, with a warning in the
@@ -156,5 +189,5 @@ release, re-run the jobs (or `workflow_dispatch`); the Pages workflow's daily ru
   own (their window's File field) and start from a built-in placeholder, so they do not take the
   current geometry or volume, and their results are not datasets yet.
 - Save asks for a name, not a place; File > Save / Load Property Map; Help > About's version line.
-- **A shared scene.** Several arirov clients on the same loaded data, through an arisrvx
-  instance: planned once arirov is deployed.
+- **The shared session's marks and logins.** The server keeps marks in the shared view
+  (`rov_mark_add`), which the window does not show yet, and everyone is a guest until logins come.

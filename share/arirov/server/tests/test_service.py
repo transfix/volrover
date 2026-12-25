@@ -8,6 +8,7 @@ import json
 
 import pytest
 from conftest import ALICE, BOB, CAROL, ROOT, blob
+from arirov_server.service import PEOPLE_STALE_S
 from pycvc.ariadne import CallError
 
 
@@ -22,7 +23,7 @@ def test_a_verified_guest_is_its_device_tag_and_a_contributor(rig):
     alice = rig.guest(ALICE, "Alice")
     me = alice.rov("rov_whoami")
     assert me == {"guest": f"g{ALICE}", "verified": True, "name": "Alice",
-                  "role": "contributor", "used": 0}
+                  "role": "contributor", "used": 0, "pid": alice.pid}
     # The same device on another connection is the same guest.
     assert rig.guest(ALICE, "Alice again").rov("rov_whoami")["guest"] == f"g{ALICE}"
     assert rig.host.get(f"rov.guests.g{ALICE}.role") == "contributor"
@@ -100,6 +101,35 @@ def test_a_guests_name_follows_its_room_name(rig):
 
 
 # -- datasets: push --------------------------------------------------------------------------------
+
+
+def test_a_guest_goes_by_the_name_its_client_says(rig):
+    # The relay names a guest's participant guest-xxxx; arirov's window says the name it picked.
+    a = rig.guest(ALICE, "guest-a11c")
+    assert a.rov("rov_whoami")["name"] == "guest-a11c"
+    me = a.rov("rov_whoami", name="Alice")
+    assert me["name"] == "Alice"
+    assert rig.host.get(f"rov.people.{a.pid}.name") == "Alice"
+    assert rig.host.get(f"rov.guests.g{ALICE}.name") == "Alice"
+    # A call without one keeps it; the heartbeat renames; what it uploads carries it.
+    assert a.rov("rov_here") is True
+    assert rig.host.get(f"rov.people.{a.pid}.name") == "Alice"
+    assert a.rov("rov_here", name="Alice R") is True
+    assert rig.host.get(f"rov.people.{a.pid}.name") == "Alice R"
+    d = rig.upload(a, "head.rawiv", blob(64, 3))
+    assert rig.host.get(f"rov.datasets.{d['id']}.owner_name") == "Alice R"
+    # Another participant of the same guest goes by its own.
+    b = rig.guest(ALICE, "guest-a11c", pid="alice_two")
+    assert b.rov("rov_whoami")["name"] == "guest-a11c"
+    assert rig.host.get(f"rov.people.{a.pid}.name") == "Alice R"
+    # A name is text: not empty once trimmed, short, no control characters.
+    for bad in ("   ", "x" * 65, "a\nb", 7):
+        with pytest.raises(CallError) as e:
+            a.rov("rov_whoami", name=bad)
+        assert code_of(e) == "bad_request", bad
+    # Gone, its name goes with it.
+    assert a.rov("rov_bye") is True
+    assert a.pid not in rig.server.names
 
 
 def test_an_upload_in_chunks_becomes_a_dataset_the_room_is_sent(rig):
@@ -324,6 +354,64 @@ def test_the_shared_view(rig):
     # Removing the view's dataset clears it from the view.
     alice.rov("rov_dataset_remove", id=d)
     assert rig.host.get("rov.view.dataset") == ""
+
+
+# -- the people ------------------------------------------------------------------------------------
+
+
+def test_the_people_are_who_called_and_leave_by_bye_or_silence(rig):
+    alice, anon = rig.guest(ALICE, "Alice"), rig.guest(None, "anon")
+    assert alice.rov("rov_whoami")["pid"] == alice.pid
+    anon.rov("rov_whoami")
+    people = rig.tree(alice, "rov.people")
+    assert people[alice.pid]["name"] == "Alice" and people[alice.pid]["guest"] == f"g{ALICE}"
+    assert people[alice.pid]["role"] == "contributor"
+    assert people[anon.pid]["guest"] == "" and people[anon.pid]["role"] == "unverified"
+    # rov_bye: gone at once.
+    assert anon.rov("rov_bye") is True
+    assert anon.pid not in rig.tree(alice, "rov.people")
+    assert anon.rov("rov_bye") is False
+    # Silence: one not heard from in PEOPLE_STALE_S is dropped by the next call's sweep.
+    carol = rig.guest(CAROL, "Carol")
+    carol.rov("rov_here")
+    rig.clock.t += PEOPLE_STALE_S - 1
+    alice.rov("rov_here")
+    rig.clock.t += 2
+    alice.rov("rov_here")
+    people = rig.tree(alice, "rov.people")
+    assert carol.pid not in people and alice.pid in people
+    # A banned guest's participant goes with its connections.
+    rig.guest(ROOT, "root").rov("rov_ban", guest=f"g{ALICE}")
+    rig.clock.t += PEOPLE_STALE_S + 1
+    rig.guest(ROOT, "root").rov("rov_here")
+    assert alice.pid not in (rig.host.get_tree("rov.people") or {})
+
+
+def test_a_participants_camera_is_published_for_others_to_follow(rig):
+    alice, anon, root = rig.guest(ALICE, "Alice"), rig.guest(None), rig.guest(ROOT)
+    cam = {"azimuth": 30.0, "elevation": 10.0, "distance": 123.5, "cx": 1.0, "cy": 2.0, "cz": 3.0}
+    assert alice.rov("rov_camera_set", **cam) is True
+    got = rig.tree(anon, f"rov.people.{alice.pid}.camera")
+    assert {k: float(v) for k, v in got.items()} == cam
+    # Sooner than CAMERA_MIN_S after the last, it is dropped; later, taken.
+    assert alice.rov("rov_camera_set", **{**cam, "azimuth": 31.0}) is False
+    rig.clock.t += 0.1
+    assert alice.rov("rov_camera_set", **{**cam, "azimuth": 31.0}) is True
+    assert float(rig.host.get(f"rov.people.{alice.pid}.camera.azimuth")) == 31.0
+    # A republish (a role change) keeps it.
+    root.rov("rov_role_set", guest=f"g{ALICE}", role="viewer")
+    assert float(rig.host.get(f"rov.people.{alice.pid}.camera.azimuth")) == 31.0
+    assert rig.host.get(f"rov.people.{alice.pid}.role") == "viewer"
+    # Part of one is merged into what it had.
+    rig.clock.t += 0.1
+    assert alice.rov("rov_camera_set", distance=50.0) is True
+    got = rig.tree(anon, f"rov.people.{alice.pid}.camera")
+    assert float(got["distance"]) == 50.0 and float(got["azimuth"]) == 31.0
+    for bad in ({**cam, "distance": float("nan")}, {}, {**cam, "cx": "1"}, {**cam, "cy": True}):
+        rig.clock.t += 0.1
+        with pytest.raises(CallError) as e:
+            alice.rov("rov_camera_set", **bad)
+        assert code_of(e) == "bad_request", bad
 
 
 def test_marks(rig):
