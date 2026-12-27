@@ -8,7 +8,7 @@ import json
 
 import pytest
 from conftest import ALICE, BOB, CAROL, ROOT, blob
-from arirov_server.service import PEOPLE_STALE_S
+from arirov_server.service import PEOPLE_QUIET_MAX_S, PEOPLE_STALE_S, SWEEP_S
 from pycvc.ariadne import CallError
 
 
@@ -385,6 +385,35 @@ def test_the_people_are_who_called_and_leave_by_bye_or_silence(rig):
     rig.clock.t += PEOPLE_STALE_S + 1
     rig.guest(ROOT, "root").rov("rov_here")
     assert alice.pid not in (rig.host.get_tree("rov.people") or {})
+
+
+def test_an_open_connection_keeps_a_quiet_participant(rig, monkeypatch):
+    """A page in a background tab can go past PEOPLE_STALE_S without a call while the relay keeps
+    its link open: it stays, up to PEOPLE_QUIET_MAX_S. Its link closed, it goes at once."""
+    alice, carol = rig.guest(ALICE, "Alice"), rig.guest(CAROL, "Carol")
+    alice.rov("rov_here")
+    carol.rov("rov_here")
+    open_pids = {alice.pid, carol.pid}
+    # The relay's client list (host.clients.active(): each client's connections), which the test
+    # harness leaves empty.
+    monkeypatch.setattr(rig.host.clients, "active", lambda: [
+        {"connections": [{"pid": pid, "active": True}]} for pid in sorted(open_pids)])
+    # Carol's tab is hidden: 45 s without a call, her link open.
+    rig.clock.t += PEOPLE_STALE_S + 30
+    alice.rov("rov_here")
+    assert carol.pid in rig.tree(alice, "rov.people")
+    # Silent past PEOPLE_QUIET_MAX_S, open link or not, she has left.
+    rig.clock.t += PEOPLE_QUIET_MAX_S - 30
+    alice.rov("rov_here")
+    assert carol.pid not in rig.tree(alice, "rov.people")
+    # Back, then her link closes: gone at the next sweep, without waiting out any silence.
+    carol.rov("rov_here")
+    assert carol.pid in rig.tree(alice, "rov.people")
+    open_pids.discard(carol.pid)
+    rig.clock.t += SWEEP_S + 0.5
+    alice.rov("rov_here")
+    people = rig.tree(alice, "rov.people")
+    assert carol.pid not in people and alice.pid in people
 
 
 def test_a_participants_camera_is_published_for_others_to_follow(rig):

@@ -15,8 +15,9 @@
 * **The people** are ``rov.people.<pid>``: each participant that has called (its name, guest id,
   role and camera). A document can't write the room's participant tree, so a client is present by
   calling: ``rov_whoami`` as it joins, ``rov_here`` every few seconds, ``rov_camera_set`` as its
-  camera moves, and ``rov_bye`` as it leaves. One the relay reports gone, or not heard from in
-  ``PEOPLE_STALE_S``, has left.
+  camera moves, and ``rov_bye`` as it leaves. One the relay reports gone has left, and so has one
+  not heard from in ``PEOPLE_STALE_S`` (``PEOPLE_QUIET_MAX_S`` while the relay lists its connection
+  open: a page in a background tab).
 
 Everything runs on the program's loop (arisrvx's script thread). The relay applies what the
 service writes under ``rov`` on its next room step, and every client is sent it.
@@ -57,7 +58,12 @@ TEXT_MAX = 128
 NAME_MAX = 64  # the name a client goes by in the room
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 RETRY_S = 60.0  # between tries at making a blob durable
-PEOPLE_STALE_S = 15.0  # a participant not heard from in this long has left (clients call every 5 s)
+PEOPLE_STALE_S = 15.0  # a participant not heard from in this long has left (it calls every 5 s)
+# ... unless the relay lists its connection open. A page in a background tab can go longer without a
+# call (its browser holds it for seconds at a time), and the relay keeps its link: libcvc 4.0.24's
+# pages ask for quiet while hidden, which arisrv grants up to --idle-quiet-max-s (120 s by default).
+# Silent past this, it has left all the same.
+PEOPLE_QUIET_MAX_S = 150.0
 SWEEP_S = 1.0  # at most this often, the relay's connections are read for who has left
 CAMERA_FIELDS = ("azimuth", "elevation", "distance", "cx", "cy", "cz")
 CAMERA_MIN_S = 0.05  # a participant's camera is taken at most twenty times a second
@@ -275,19 +281,21 @@ class Server:
         return pid
 
     def _sweep(self) -> bool:
-        """Drop who has left: not heard from in PEOPLE_STALE_S, or, where the relay lists its
-        connections (host.clients; not under the test harness), with none open. Whether any went.
+        """Drop who has left: where the relay lists its connections (host.clients; not under the
+        test harness), one with none open; and one not heard from in PEOPLE_STALE_S, or in
+        PEOPLE_QUIET_MAX_S while its connection is open. Whether any went.
         """
         now = self.clock()
         if now - self.swept_at < SWEEP_S:
             return False
         self.swept_at = now
-        stale = {pid for pid, p in self.people.items() if now - p["seen"] > PEOPLE_STALE_S}
         try:
             open_ = {c.get("pid") for r in self.host.clients.active()
                      for c in r.get("connections", ()) if c.get("active")}
         except Exception:  # noqa: BLE001 - a relay without the list: the timeout alone
             open_ = set()
+        stale = {pid for pid, p in self.people.items()
+                 if now - p["seen"] > (PEOPLE_QUIET_MAX_S if pid in open_ else PEOPLE_STALE_S)}
         closed = {pid for pid in self.people if pid not in open_} - stale if open_ else set()
         for pid in stale:
             log.info("%s left: no call in %.0f s", pid, now - self.people[pid]["seen"])

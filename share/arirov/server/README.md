@@ -52,7 +52,10 @@ The server document (`server.ari`) publishes `rov`, which only this program writ
 
 A document can't write the room's participant tree, so a client is in `rov.people` by calling: every
 call notes its caller, `rov_bye` takes it out, and so does its connection closing (where the relay
-lists its connections) or 15 s with no call. arirov's window calls `rov_here` every 5 s.
+lists its connections) or 15 s with no call. arirov's window calls `rov_here` every 5 s. While the
+relay lists its connection open, 150 s with no call: a page in a background tab may be held for
+longer than 15 s, and a relay from libcvc 4.0.24 keeps a hidden page's link (`--idle-quiet-max-s`,
+120 s by default).
 
 A guest picks the name it goes by: the `name` it gives `rov_whoami` or `rov_here` (at most 64
 characters), else the relay's username for it. That name is its row in `rov.people`, its name in
